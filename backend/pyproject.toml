@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nekoscope"
+version = "0.1.0"
+description = "NekoScope — live graph of agents, services, models and sessions for your AI farm"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "TemplarD" }]
+dependencies = [
+    "fastapi>=0.166",
+    "uvicorn[standard]>=0.56",
+    "kuzu>=0.11.3",
+    "pydantic>=2.14",
+    "httpx>=0.29",
+    "PyYAML>=6.0",
+    "mcp>=2.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9.2", "pytest-asyncio>=1.5"]
+
+[project.scripts]
+nekoscope = "nekoscope.main:main"
+nekoscope-mcp = "nekoscope.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/TemplarD/nekoscope"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["nekoscope*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

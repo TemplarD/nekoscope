@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NekoScope — живая карта</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%90%B1%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <span class="logo">猫</span>
+        <div class="brand-text">
+          <h1>NekoScope</h1>
+          <p>живая карта агентской фермы</p>
+        </div>
+      </div>
+      <div id="stats" class="stats"></div>
+      <div class="tools">
+        <input id="search" type="search" placeholder="поиск узлов…  ( / )" autocomplete="off" spellcheck="false">
+        <button id="btn-fit" class="ghost" title="Вписать граф в экран (F)">⤢</button>
+        <button id="btn-ask" class="accent">✦ Спросить Neko</button>
+      </div>
+    </header>
+
+    <main id="stage">
+      <canvas id="canvas"></canvas>
+
+      <aside id="legend" class="panel-soft"></aside>
+
+      <aside id="details" class="panel hidden">
+        <header class="panel-head">
+          <div>
+            <span id="det-kind" class="chip">—</span>
+            <h2 id="det-name">—</h2>
+          </div>
+          <button id="det-close" class="icon" title="Закрыть (Esc)">×</button>
+        </header>
+        <div id="det-body" class="panel-body"></div>
+      </aside>
+
+      <section id="ask-panel" class="panel hidden">
+        <header class="panel-head">
+          <div>
+            <span class="chip accent-chip">локальная ИИ</span>
+            <h2>Спросить Neko</h2>
+          </div>
+          <button id="ask-close" class="icon" title="Закрыть (Esc)">×</button>
+        </header>
+        <div id="chat-log" class="panel-body chat-log">
+          <div class="bubble ai">Привет, ня! Я вижу живой граф фермы. Спроси, почему что-то лежит, кто кого породил или где узкое место.</div>
+        </div>
+        <form id="ask-form" class="ask-form">
+          <textarea id="ask-input" rows="2" placeholder="Например: почему у harem gateway stopped?"></textarea>
+          <button type="submit" class="accent">Спросить</button>
+        </form>
+      </section>
+
+      <div id="tooltip" class="tooltip hidden"></div>
+      <div id="hint">перетаскивай узлы · колесо — зум · клик — детали</div>
+      <div id="status" class="statusbar"><span class="dot"></span><span id="status-text">подключение…</span></div>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

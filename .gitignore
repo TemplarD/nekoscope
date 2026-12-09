@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# NekoScope data (never commit a local graph)
+*.kuzu/
+*.kuzu.wal
+*.kuzu.lock
+graph.kuzu*
+
+# local notes vault
+vault/
+
+# env
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db
