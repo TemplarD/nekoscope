@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from . import config
 from .bus import LiveBus
@@ -20,13 +20,40 @@ from .collectors import collect_all
 from .copilot import ask_copilot
 from .db import GraphDB
 from .models import Edge, Node
+from .settings import (
+    EndpointSettings,
+    Settings,
+    SettingsStore,
+    get_store,
+    set_store,
+    summarize_validation,
+    test_endpoint,
+)
 
 
 class AskPayload(BaseModel):
     question: str = Field(default="", max_length=4000)
 
 
-def create_app(db_path: str | Path | None = None, enable_collectors: bool = True) -> FastAPI:
+class TestPayload(BaseModel):
+    target: str = "all"
+    deep: bool = False
+    endpoint: dict[str, Any] | None = None
+    endpoints: list[dict[str, Any]] | None = None
+
+
+def create_app(
+    db_path: str | Path | None = None,
+    enable_collectors: bool = True,
+    settings_path: str | Path | None = None,
+    settings_store: SettingsStore | None = None,
+) -> FastAPI:
+    if settings_store is not None:
+        store = set_store(settings_store)
+    elif settings_path is not None:
+        store = set_store(SettingsStore(settings_path))
+    else:
+        store = get_store()
     db = GraphDB(db_path or config.DB_PATH)
     bus = LiveBus()
     runtime: dict[str, Any] = {"last_refresh": 0.0, "errors": [], "refresh_ms": 0}
@@ -43,7 +70,7 @@ def create_app(db_path: str | Path | None = None, enable_collectors: bool = True
                 summary=f"живая карта · v{config.VERSION}",
                 props={
                     "version": config.VERSION,
-                    "refresh_s": config.REFRESH_SECONDS,
+                    "refresh_s": store.current().server.refresh_seconds,
                     "db": str(db.path),
                     "web_dir": str(config.WEB_DIR),
                 },
@@ -75,7 +102,7 @@ def create_app(db_path: str | Path | None = None, enable_collectors: bool = True
                     {"collector": "loop", "error": f"{type(exc).__name__}: {exc}"}
                 ]
                 await bus.broadcast({"type": "error", "error": runtime["errors"][0]["error"]})
-            await asyncio.sleep(config.REFRESH_SECONDS)
+            await asyncio.sleep(max(1.0, store.current().server.refresh_seconds))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -101,7 +128,8 @@ def create_app(db_path: str | Path | None = None, enable_collectors: bool = True
             "version": config.VERSION,
             "status": "ok",
             "db": str(db.path),
-            "refresh_s": config.REFRESH_SECONDS,
+            "settings": str(store.path),
+            "refresh_s": store.current().server.refresh_seconds,
             "collectors": enable_collectors,
         }
 
@@ -119,6 +147,62 @@ def create_app(db_path: str | Path | None = None, enable_collectors: bool = True
         data["refresh_ms"] = runtime["refresh_ms"]
         data["errors"] = runtime["errors"]
         return data
+
+    @app.get("/api/settings")
+    def api_settings() -> dict[str, Any]:
+        return store.describe()
+
+    @app.put("/api/settings")
+    def api_settings_update(payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return store.save(payload)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=summarize_validation(exc)) from exc
+
+    @app.post("/api/settings/validate")
+    def api_settings_validate(payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            Settings.model_validate(payload)
+        except ValidationError as exc:
+            return {"ok": False, "errors": summarize_validation(exc)}
+        return {"ok": True, "errors": []}
+
+    @app.post("/api/settings/test")
+    async def api_settings_test(payload: TestPayload) -> dict[str, Any]:
+        if payload.endpoint:
+            try:
+                endpoint = EndpointSettings.model_validate(payload.endpoint)
+            except ValidationError as exc:
+                raise HTTPException(status_code=422, detail=summarize_validation(exc)) from exc
+            return {"results": [await test_endpoint(endpoint, deep=payload.deep)]}
+
+        if payload.endpoints:
+            results = []
+            for item in payload.endpoints[:12]:
+                try:
+                    endpoint = EndpointSettings.model_validate(item)
+                except ValidationError as exc:
+                    results.append(
+                        {"name": item.get("name", "?"), "ok": False, "error": "validation", "details": summarize_validation(exc)}
+                    )
+                    continue
+                results.append(await test_endpoint(endpoint, deep=payload.deep))
+            return {"results": results}
+
+        current = store.current()
+        targets = current.ai.endpoints
+        if payload.target and payload.target != "all":
+            targets = [endpoint for endpoint in targets if endpoint.name == payload.target]
+            if not targets:
+                raise HTTPException(status_code=404, detail="endpoint not found")
+        results = []
+        for endpoint in targets[:12]:
+            results.append(await test_endpoint(endpoint, deep=payload.deep))
+        return {"results": results}
+
+    @app.post("/api/settings/reload")
+    def api_settings_reload() -> dict[str, Any]:
+        return store.describe()
 
     @app.get("/api/entity/{entity_id}")
     def entity(entity_id: str) -> dict[str, Any]:

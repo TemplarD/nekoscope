@@ -11,10 +11,8 @@ import re
 import socket
 import subprocess
 
-from .. import config
 from ..models import CollectResult, Edge, Node
-
-_FILTER = re.compile(config.SYSTEMD_FILTER, re.IGNORECASE)
+from ..settings import get_store
 
 
 def _list_units() -> list[dict]:
@@ -52,13 +50,15 @@ def collect() -> CollectResult:
     if not units:
         errors.append({"collector": "systemd", "error": "systemctl вернул пустой список"})
 
+    pattern = re.compile(get_store().current().collectors.systemd_filter, re.IGNORECASE)
+
     for unit in units:
         name = unit.get("unit", "")
         active = unit.get("active", "")
         sub = unit.get("sub", "")
         if not name:
             continue
-        if active != "failed" and not _FILTER.search(name):
+        if active != "failed" and not pattern.search(name):
             continue
         nodes.append(
             Node(

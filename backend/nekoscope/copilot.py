@@ -7,11 +7,12 @@ answers questions about it. No actions, no hidden state.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 import httpx
 
-from . import config
+from .settings import EndpointSettings, get_store
 
 logger = logging.getLogger(__name__)
 
@@ -84,14 +85,14 @@ def local_digest(snapshot: dict[str, Any]) -> str:
     """Fallback answer when no local model answers."""
     digest = summarize_graph(snapshot)
     return (
-        "Локальные модели (8805/8801) сейчас не отвечают, поэтому вот сухая сводка по графу:\n\n"
+        "Настроенные модели копилота сейчас не отвечают, поэтому вот сухая сводка по графу:\n\n"
         + digest
     )
 
 
-async def _model_ids(endpoint: str) -> list[str]:
+async def _model_ids(endpoint: str, headers: dict[str, str] | None = None) -> list[str]:
     async with httpx.AsyncClient(timeout=5.0) as client:
-        response = await client.get(endpoint + "/models")
+        response = await client.get(endpoint + "/models", headers=headers or {})
         response.raise_for_status()
         data = response.json()
     entries = data.get("data") or data.get("models") or []
@@ -104,7 +105,27 @@ async def _model_ids(endpoint: str) -> list[str]:
     return ids
 
 
+def _chat_endpoints() -> list[EndpointSettings]:
+    ai = get_store().current().ai
+    endpoints = [e for e in ai.endpoints if e.role in ("copilot.fast", "copilot.deep")]
+    if not endpoints:
+        return []
+
+    def rank(endpoint: EndpointSettings) -> tuple[int, int]:
+        role_rank = 0 if endpoint.role == ai.default_role else 1
+        kind_rank = 0 if endpoint.role == "copilot.fast" else 1
+        return (role_rank, kind_rank)
+
+    return sorted(endpoints, key=rank)
+
+
+def _headers(endpoint: EndpointSettings) -> dict[str, str]:
+    key = os.environ.get(endpoint.api_key_env) if endpoint.api_key_env else ""
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 async def ask_copilot(question: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+    ai = get_store().current().ai
     context = summarize_graph(snapshot)
     user_prompt = f"Текущее состояние системы:\n{context}\n\nВопрос: {question}"
     messages = [
@@ -113,18 +134,22 @@ async def ask_copilot(question: str, snapshot: dict[str, Any]) -> dict[str, Any]
     ]
 
     last_error = ""
-    for endpoint in config.LLM_ENDPOINTS:
+    for endpoint in _chat_endpoints():
+        base = endpoint.base_url
+        headers = _headers(endpoint)
         try:
-            model = config.LLM_MODEL or (await _model_ids(endpoint) or [""])[0]
+            model = endpoint.model or (await _model_ids(base, headers) or [""])[0]
             payload = {
                 "model": model,
                 "messages": messages,
-                "temperature": 0.25,
-                "max_tokens": 900,
+                "temperature": ai.temperature,
+                "max_tokens": ai.max_tokens,
                 "stream": False,
             }
-            async with httpx.AsyncClient(timeout=httpx.Timeout(config.LLM_TIMEOUT, connect=5.0)) as client:
-                response = await client.post(endpoint + "/chat/completions", json=payload)
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(ai.timeout_seconds, connect=5.0)
+            ) as client:
+                response = await client.post(base + "/chat/completions", json=payload, headers=headers)
                 response.raise_for_status()
                 data = response.json()
             choice = (data.get("choices") or [{}])[0]
@@ -136,10 +161,10 @@ async def ask_copilot(question: str, snapshot: dict[str, Any]) -> dict[str, Any]
                 "ok": True,
                 "answer": answer.strip(),
                 "model": model,
-                "endpoint": endpoint,
+                "endpoint": base,
             }
         except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
-            last_error = f"{endpoint}: {type(exc).__name__}: {exc}"
+            last_error = f"{base}: {type(exc).__name__}: {exc}"
             logger.warning("copilot endpoint failed: %s", last_error)
 
     return {

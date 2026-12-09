@@ -20,6 +20,7 @@ import yaml
 
 from .. import config
 from ..models import CollectResult, Edge, Node
+from ..settings import get_store
 
 
 def _profiles() -> list[tuple[str, Path]]:
@@ -162,7 +163,9 @@ def _collect_profile(name: str, home: Path) -> tuple[list[Node], list[Edge], lis
     }
     gateway_pid = gateway.get("pid")
 
-    facts = _sqlite_facts(home / "state.db", config.HERMES_SESSIONS_PER_PROFILE)
+    facts = _sqlite_facts(
+        home / "state.db", get_store().current().collectors.sessions_per_profile
+    )
     if not (home / "state.db").exists():
         errors.append({"collector": "hermes", "error": f"{name}: state.db не найден"})
 
@@ -277,7 +280,10 @@ def collect() -> CollectResult:
     nodes: list[Node] = []
     edges: list[Edge] = []
     errors: list[dict] = []
+    allowed = get_store().current().collectors.hermes_profiles
     for name, home in _profiles():
+        if allowed and name not in allowed:
+            continue
         try:
             p_nodes, p_edges, p_errors = _collect_profile(name, home)
         except Exception as exc:  # isolate one broken profile

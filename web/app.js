@@ -1,4 +1,4 @@
-/* NekoScope — live force-directed graph. Stage 1: no build step, no deps. */
+/* NekoScope — live force-directed graph with auto-clusters. No build step. */
 (() => {
   "use strict";
 
@@ -14,6 +14,8 @@
     task: "#ff5c8a",
     project: "#7ee7ff",
     datasource: "#9be15d",
+    group: "#c4a7ff",
+    dimension: "#6fe3ff",
   };
   const KIND_LABELS = {
     machine: "машина",
@@ -26,7 +28,10 @@
     task: "задача",
     project: "проект",
     datasource: "данные",
+    group: "группа",
+    dimension: "измерение",
   };
+  const STATUS_COLORS = { ok: "#43d17a", warn: "#ffc857", bad: "#ff5f6d" };
 
   const canvas = document.getElementById("canvas");
   const ctx = canvas.getContext("2d");
@@ -39,12 +44,24 @@
   const askInput = document.getElementById("ask-input");
   const statusBar = document.getElementById("status");
   const statusText = document.getElementById("status-text");
+  const clusterButton = document.getElementById("btn-clusters");
 
   const state = {
+    rawNodes: new Map(),
+    rawEdges: [],
     nodes: new Map(),
     edges: [],
+    clusterNodes: new Map(),
+    memberToCluster: new Map(),
+    expandedKinds: new Set(),
     kinds: new Map(),
     hiddenKinds: new Set(),
+    ui: {
+      clusters: true,
+      clusterKinds: ["session", "model"],
+      clusterMin: 8,
+      labels: "auto",
+    },
     selected: null,
     hover: null,
     query: "",
@@ -78,6 +95,23 @@
     return value.length > n ? value.slice(0, n - 1) + "…" : value;
   }
 
+  function plural(count, one, few, many) {
+    const abs = Math.abs(count) % 100;
+    const last = abs % 10;
+    if (abs > 10 && abs < 20) return many;
+    if (last === 1) return one;
+    if (last >= 2 && last <= 4) return few;
+    return many;
+  }
+
+  function escapeHtml(text) {
+    return String(text == null ? "" : text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   function worldToScreen(point) {
     return {
       x: (point.x - state.view.x) * state.view.k + state.size.w / 2,
@@ -93,6 +127,9 @@
   }
 
   function nodeRadius(node) {
+    if (node.isCluster) {
+      return 15 + Math.log2(Math.max(2, node.count)) * 6 + Math.min(6, (node.deg || 0) * 0.6);
+    }
     return 7 + Math.min(6, (node.deg || 0) * 0.9);
   }
 
@@ -101,13 +138,106 @@
     return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
   }
 
+  function aggregateStatus(members) {
+    if (members.some((member) => statusClass(member.status) === "bad")) return "failed";
+    if (members.some((member) => statusClass(member.status) === "ok")) return "active";
+    return "idle";
+  }
+
+  function statusClassCounts(members) {
+    const counts = { ok: 0, warn: 0, bad: 0 };
+    for (const member of members) counts[statusClass(member.status)] += 1;
+    return counts;
+  }
+
+  // ---------- display graph ----------
+  function rebuildDisplay() {
+    const counts = new Map();
+    for (const node of state.rawNodes.values()) {
+      counts.set(node.kind, (counts.get(node.kind) || 0) + 1);
+    }
+    state.kinds = counts;
+
+    const memberToCluster = new Map();
+    const activeClusters = [];
+
+    if (state.ui.clusters) {
+      for (const kind of state.ui.clusterKinds) {
+        if (state.expandedKinds.has(kind)) continue;
+        const count = counts.get(kind) || 0;
+        if (count < (state.ui.clusterMin || 8)) continue;
+        const members = [...state.rawNodes.values()].filter((node) => node.kind === kind);
+        let cluster = state.clusterNodes.get(kind);
+        if (!cluster) {
+          cluster = {
+            id: `cluster:${kind}`,
+            kind,
+            isCluster: true,
+            x: members.reduce((sum, node) => sum + node.x, 0) / members.length,
+            y: members.reduce((sum, node) => sum + node.y, 0) / members.length,
+            vx: 0,
+            vy: 0,
+          };
+          state.clusterNodes.set(kind, cluster);
+        }
+        cluster.members = members;
+        cluster.count = members.length;
+        cluster.name = `${kindLabel(kind)} ×${members.length}`;
+        cluster.status = aggregateStatus(members);
+        cluster.statusCounts = statusClassCounts(members);
+        cluster.searchText = members
+          .map((member) => `${member.name} ${member.id}`)
+          .join(" ")
+          .toLowerCase();
+        activeClusters.push(cluster);
+        for (const member of members) memberToCluster.set(member.id, cluster.id);
+      }
+    }
+
+    for (const [kind, cluster] of [...state.clusterNodes]) {
+      if (!counts.get(kind)) state.clusterNodes.delete(kind);
+    }
+
+    state.memberToCluster = memberToCluster;
+    const display = new Map();
+    for (const node of state.rawNodes.values()) {
+      if (!memberToCluster.has(node.id)) display.set(node.id, node);
+    }
+    for (const cluster of activeClusters) display.set(cluster.id, cluster);
+
+    const aggregated = new Map();
+    for (const edge of state.rawEdges) {
+      const source = memberToCluster.get(edge.source) || edge.source;
+      const target = memberToCluster.get(edge.target) || edge.target;
+      if (source === target) continue;
+      const key = `${source}|${target}|${edge.kind}`;
+      const item = aggregated.get(key);
+      if (item) item.count += 1;
+      else aggregated.set(key, { source, target, kind: edge.kind, count: 1 });
+    }
+
+    const edges = [];
+    for (const item of aggregated.values()) {
+      const a = display.get(item.source);
+      const b = display.get(item.target);
+      if (a && b) edges.push({ ...item, a, b });
+    }
+
+    state.nodes = display;
+    state.edges = edges;
+    for (const node of display.values()) node.deg = 0;
+    for (const edge of edges) {
+      edge.a.deg += 1;
+      edge.b.deg += 1;
+    }
+  }
+
   // ---------- data ----------
   async function fetchGraph() {
     try {
       const response = await fetch("/api/graph", { cache: "no-store" });
       if (!response.ok) throw new Error(response.status);
       applySnapshot(await response.json());
-      state.live = state.live || false;
     } catch (err) {
       setStatus(false, "нет связи с API");
     }
@@ -117,17 +247,17 @@
     const incoming = new Map();
     for (const raw of snapshot.nodes || []) incoming.set(raw.id, raw);
 
-    for (const id of [...state.nodes.keys()]) {
-      if (!incoming.has(id)) state.nodes.delete(id);
+    for (const id of [...state.rawNodes.keys()]) {
+      if (!incoming.has(id)) state.rawNodes.delete(id);
     }
 
     const fresh = [];
     for (const [id, raw] of incoming) {
-      let node = state.nodes.get(id);
+      let node = state.rawNodes.get(id);
       if (!node) {
         node = { id, x: 0, y: 0, vx: 0, vy: 0, placed: false };
         fresh.push(node);
-        state.nodes.set(id, node);
+        state.rawNodes.set(id, node);
       }
       Object.assign(node, {
         kind: raw.kind,
@@ -136,51 +266,49 @@
         summary: raw.summary || "",
         props: raw.props || {},
       });
-      node.deg = 0;
     }
 
-    state.edges = [];
-    for (const raw of snapshot.edges || []) {
-      const a = state.nodes.get(raw.source);
-      const b = state.nodes.get(raw.target);
-      if (!a || !b) continue;
-      state.edges.push({ source: raw.source, target: raw.target, kind: raw.kind, a, b });
-      a.deg += 1;
-      b.deg += 1;
-    }
+    state.rawEdges = (snapshot.edges || []).filter(
+      (edge) => state.rawNodes.has(edge.source) && state.rawNodes.has(edge.target)
+    );
 
     for (const node of fresh) {
       if (node.placed) continue;
-      const neighbor = state.edges
-        .filter((e) => e.a === node || e.b === node)
-        .map((e) => (e.a === node ? e.b : e.a))
-        .find((n) => n.placed);
+      const neighbor = state.rawEdges
+        .filter((edge) => edge.source === node.id || edge.target === node.id)
+        .map((edge) => (edge.source === node.id ? edge.target : edge.source))
+        .map((id) => state.rawNodes.get(id))
+        .find((candidate) => candidate && candidate.placed);
       if (neighbor) {
         const angle = Math.random() * TAU;
-        const dist = 70 + Math.random() * 70;
-        node.x = neighbor.x + Math.cos(angle) * dist;
-        node.y = neighbor.y + Math.sin(angle) * dist;
+        const distance = 70 + Math.random() * 70;
+        node.x = neighbor.x + Math.cos(angle) * distance;
+        node.y = neighbor.y + Math.sin(angle) * distance;
       } else {
         const angle = Math.random() * TAU;
-        const dist = 120 + Math.random() * 180;
-        node.x = Math.cos(angle) * dist;
-        node.y = Math.sin(angle) * dist;
+        const distance = 120 + Math.random() * 180;
+        node.x = Math.cos(angle) * distance;
+        node.y = Math.sin(angle) * distance;
       }
       node.placed = true;
     }
 
-    state.kinds = new Map();
-    for (const node of state.nodes.values()) {
-      state.kinds.set(node.kind, (state.kinds.get(node.kind) || 0) + 1);
-    }
-
+    rebuildDisplay();
     state.alpha = 1;
     state.lastGenerated = snapshot.generated_at || "";
     state.refreshMs = snapshot.refresh_ms || 0;
     renderStats();
     renderLegend();
-    if (state.selected && !state.nodes.has(state.selected)) closeDetails();
-    if (details.dataset.open === "1" && state.selected) loadDetails(state.selected);
+    updateClusterButton();
+
+    if (state.selected) {
+      const displayNode = state.nodes.get(state.selected);
+      if (!displayNode) closeDetails();
+      else if (details.dataset.open === "1") {
+        if (displayNode.isCluster) renderClusterDetails(displayNode);
+        else loadDetails(state.selected);
+      }
+    }
   }
 
   // ---------- physics ----------
@@ -211,7 +339,7 @@
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const d = Math.hypot(dx, dy) || 0.01;
-      const rest = 125;
+      const rest = 125 + Math.min(70, Math.log2(edge.count || 1) * 22);
       const k = (d - rest) * 0.0045;
       const fx = (dx / d) * k;
       const fy = (dy / d) * k;
@@ -220,8 +348,8 @@
     }
 
     for (const node of nodes) {
-      node.vx += -node.x * 0.0009;
-      node.vy += -node.y * 0.0009;
+      node.vx += -node.x * (node.isCluster ? 0.0012 : 0.0009);
+      node.vy += -node.y * (node.isCluster ? 0.0012 : 0.0009);
       node.vx *= 0.86;
       node.vy *= 0.86;
       const speed = Math.hypot(node.vx, node.vy);
@@ -266,11 +394,10 @@
     if (state.hiddenKinds.has(node.kind)) return true;
     if (!state.query) return false;
     const q = state.query.toLowerCase();
-    return !(
-      String(node.name || "").toLowerCase().includes(q) ||
-      String(node.id || "").toLowerCase().includes(q) ||
-      String(node.kind || "").toLowerCase().includes(q)
-    );
+    const text = node.isCluster
+      ? node.searchText || ""
+      : `${node.name} ${node.id} ${node.kind}`.toLowerCase();
+    return !text.includes(q);
   }
 
   function draw() {
@@ -281,14 +408,6 @@
 
     const selected = state.selected ? state.nodes.get(state.selected) : null;
     const hover = state.hover ? state.nodes.get(state.hover) : null;
-    const focus = new Set();
-    if (selected) {
-      focus.add(selected.id);
-      for (const edge of state.edges) {
-        if (edge.source === selected.id) focus.add(edge.target);
-        if (edge.target === selected.id) focus.add(edge.source);
-      }
-    }
 
     for (const edge of state.edges) {
       const a = edge.a;
@@ -308,10 +427,9 @@
       ctx.beginPath();
       ctx.moveTo(pa.x, pa.y);
       ctx.lineTo(pb.x, pb.y);
-      ctx.lineWidth = highlighted ? 1.7 : 1;
-      ctx.strokeStyle = highlighted
-        ? kindColor(selected.kind)
-        : "rgba(150,175,205,0.16)";
+      const weight = Math.min(3.5, 1 + Math.log2(edge.count || 1));
+      ctx.lineWidth = highlighted ? Math.max(1.8, weight) : Math.min(2.2, weight);
+      ctx.strokeStyle = highlighted ? kindColor(selected.kind) : "rgba(150,175,205,0.16)";
       ctx.stroke();
 
       if (highlighted) {
@@ -334,13 +452,14 @@
         ctx.font = "9.5px ui-sans-serif, system-ui, sans-serif";
         ctx.fillStyle = "rgba(200,214,232,0.75)";
         ctx.textAlign = "center";
-        ctx.fillText(edge.kind, mx, my - 4);
+        const label = edge.count > 1 ? `${edge.kind} ×${edge.count}` : edge.kind;
+        ctx.fillText(label, mx, my - 4);
       }
     }
     ctx.globalAlpha = 1;
 
     const ordered = [...state.nodes.values()].sort((a, b) => {
-      const rank = (n) => (n === selected ? 2 : n === hover ? 1 : 0);
+      const rank = (node) => (node === selected ? 2 : node === hover ? 1 : 0);
       return rank(a) - rank(b);
     });
 
@@ -350,14 +469,19 @@
       ctx.globalAlpha = dim ? 0.16 : 1;
 
       const p = worldToScreen(node);
-      const r = clamp(nodeRadius(node) * state.view.k, 5.5, 26);
-      if (p.x < -80 || p.x > w + 80 || p.y < -80 || p.y > h + 80) {
+      const r = clamp(nodeRadius(node) * state.view.k, 5.5, 40);
+      if (p.x < -90 || p.x > w + 90 || p.y < -90 || p.y > h + 90) {
         ctx.globalAlpha = 1;
         continue;
       }
 
       const isSelected = node === selected;
       const isHover = node === hover;
+
+      if (node.isCluster) {
+        drawCluster(node, p, r, isSelected, isHover);
+        continue;
+      }
 
       if (isSelected || isHover) {
         ctx.beginPath();
@@ -389,8 +513,7 @@
         ctx.setLineDash([]);
       }
 
-      const sc = statusClass(node.status);
-      const dot = sc === "ok" ? "#43d17a" : sc === "bad" ? "#ff5f6d" : "#ffc857";
+      const dot = STATUS_COLORS[statusClass(node.status)];
       ctx.beginPath();
       ctx.arc(p.x + r * 0.72, p.y + r * 0.72, Math.max(2.6, r * 0.18), 0, TAU);
       ctx.fillStyle = dot;
@@ -404,6 +527,61 @@
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  function drawCluster(node, p, r, isSelected, isHover) {
+    const color = kindColor(node.kind);
+    const inner = Math.max(6, r - 8);
+
+    if (isSelected || isHover) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r + 6, 0, TAU);
+      ctx.fillStyle = color + "18";
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, TAU);
+    ctx.fillStyle = "rgba(10,14,22,0.97)";
+    ctx.fill();
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = isSelected ? 3 : 2;
+    ctx.strokeStyle = color;
+    if (isSelected || isHover) {
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 24;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.shadowBlur = 0;
+
+    let start = -Math.PI / 2;
+    const total = Math.max(1, node.count);
+    for (const cls of ["ok", "warn", "bad"]) {
+      const count = node.statusCounts[cls] || 0;
+      if (!count) continue;
+      const angle = (count / total) * TAU;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, inner, start + 0.05, start + angle - 0.05);
+      ctx.lineWidth = Math.max(3, r * 0.18);
+      ctx.strokeStyle = STATUS_COLORS[cls];
+      ctx.stroke();
+      start += angle;
+    }
+
+    if (state.view.k > 0.45 || isSelected || isHover) {
+      ctx.font = `700 ${clamp(r * 0.55, 11, 16)}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(240,245,252,0.95)";
+      ctx.fillText(String(node.count), p.x, p.y + 4);
+    }
+
+    if (state.view.k > 0.35 || isSelected || isHover) {
+      ctx.font = `${isSelected ? "600 " : ""}11px ui-sans-serif, system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = isSelected ? "#f2f6fc" : "rgba(224,232,244,0.82)";
+      ctx.fillText(truncate(node.name, 26), p.x, p.y + r + 14);
+    }
   }
 
   function renderLoop() {
@@ -463,7 +641,6 @@
         node.y = world.y;
         node.vx = 0;
         node.vy = 0;
-        node.placed = true;
         state.moved += Math.abs(ev.movementX) + Math.abs(ev.movementY);
         state.alpha = Math.max(state.alpha, 0.3);
       }
@@ -512,6 +689,14 @@
     }
   });
 
+  canvas.addEventListener("dblclick", (ev) => {
+    const { x, y } = localPoint(ev);
+    const node = hitTest(x, y);
+    if (!node) return;
+    if (node.isCluster) expandKind(node.kind);
+    else focusNode(node.id);
+  });
+
   canvas.addEventListener(
     "wheel",
     (ev) => {
@@ -529,10 +714,16 @@
 
   function showTooltip(node, x, y) {
     tooltip.classList.remove("hidden");
+    const meta = node.isCluster
+      ? `${node.count} узлов · ${node.status}`
+      : `${kindLabel(node.kind)} · ${node.status || "—"}`;
+    const summary = node.isCluster
+      ? "клик — состав, двойной — развернуть"
+      : node.summary;
     tooltip.innerHTML = `
       <div class="t-name" style="color:${kindColor(node.kind)}">${escapeHtml(node.name)}</div>
-      <div class="t-meta">${escapeHtml(kindLabel(node.kind))} · ${escapeHtml(node.status || "—")}</div>
-      ${node.summary ? `<div class="t-meta" style="margin-top:4px">${escapeHtml(truncate(node.summary, 80))}</div>` : ""}
+      <div class="t-meta">${escapeHtml(meta)}</div>
+      ${summary ? `<div class="t-meta" style="margin-top:4px">${escapeHtml(truncate(summary, 80))}</div>` : ""}
     `;
     const rect = stage.getBoundingClientRect();
     const width = tooltip.offsetWidth || 220;
@@ -547,14 +738,6 @@
     tooltip.classList.add("hidden");
   }
 
-  function escapeHtml(text) {
-    return String(text == null ? "" : text)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
   // ---------- selection & details ----------
   function selectNode(id) {
     state.selected = id;
@@ -564,7 +747,70 @@
     }
     details.classList.remove("hidden");
     details.dataset.open = "1";
-    loadDetails(id);
+    const node = state.nodes.get(id);
+    if (node && node.isCluster) renderClusterDetails(node);
+    else loadDetails(id);
+  }
+
+  function renderClusterDetails(cluster) {
+    document.getElementById("det-kind").textContent = `${kindLabel(cluster.kind)} · кластер`;
+    document.getElementById("det-kind").style.color = kindColor(cluster.kind);
+    document.getElementById("det-name").textContent = cluster.name;
+
+    const body = document.getElementById("det-body");
+    const sc = statusClass(cluster.status);
+    const counts = cluster.statusCounts;
+    const breakdown = [
+      counts.ok ? `${counts.ok} ok` : "",
+      counts.warn ? `${counts.warn} idle` : "",
+      counts.bad ? `${counts.bad} сбоев` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    body.innerHTML = `
+      <div class="det-sec">
+        <div class="det-status"><span class="dot ${sc}"></span>${escapeHtml(cluster.status)}</div>
+        <div class="det-summary">${cluster.count} узлов свёрнуто. ${escapeHtml(breakdown)}</div>
+      </div>
+      <div class="det-sec">
+        <button id="cluster-expand" class="accent" style="width:100%">Развернуть кластер</button>
+      </div>
+    `;
+
+    const members = cluster.members || [];
+    if (members.length) {
+      const rows = members
+        .slice(0, 40)
+        .map(
+          (member) => `
+          <div class="link-row" data-member="${escapeHtml(member.id)}">
+            <span class="status-dot ${statusClass(member.status)}"></span>
+            <span class="link-name">${escapeHtml(member.name)}</span>
+            <span class="link-kind">${escapeHtml(member.status || "")}</span>
+          </div>`
+        )
+        .join("");
+      body.insertAdjacentHTML(
+        "beforeend",
+        `<div class="det-sec"><h3>Состав (${members.length})</h3><div class="links">${rows}</div></div>`
+      );
+      body.querySelectorAll("[data-member]").forEach((row) => {
+        row.addEventListener("click", () => {
+          const memberId = row.dataset.member;
+          expandKind(cluster.kind);
+          if (state.nodes.has(memberId)) {
+            selectNode(memberId);
+            focusNode(memberId);
+          }
+        });
+      });
+    }
+
+    document.getElementById("cluster-expand").addEventListener("click", () => {
+      expandKind(cluster.kind);
+      closeDetails();
+    });
   }
 
   async function loadDetails(id) {
@@ -584,7 +830,9 @@
       );
     }
 
-    const props = Object.entries(node.props || {}).filter(([, v]) => v !== null && v !== "" && v !== undefined);
+    const props = Object.entries(node.props || {}).filter(
+      ([, value]) => value !== null && value !== "" && value !== undefined
+    );
     if (props.length) {
       const rows = props
         .map(([key, value]) => {
@@ -642,6 +890,15 @@
     state.alpha = 1;
   }
 
+  function expandKind(kind) {
+    state.expandedKinds.add(kind);
+    rebuildDisplay();
+    renderStats();
+    updateClusterButton();
+    state.alpha = 1;
+    if (state.selected && !state.nodes.has(state.selected)) closeDetails();
+  }
+
   function closeDetails() {
     details.classList.add("hidden");
     details.dataset.open = "0";
@@ -652,22 +909,32 @@
 
   // ---------- stats & legend ----------
   function renderStats() {
-    const nodes = [...state.nodes.values()];
-    const harnesses = nodes.filter((n) => n.kind === "harness");
-    const providers = nodes.filter((n) => n.kind === "provider" && String(n.id).startsWith("llm:"));
-    const providersUp = providers.filter((n) => n.status === "up").length;
-    const services = nodes.filter((n) => n.kind === "service");
-    const failed = services.filter((n) => n.status === "failed").length;
-    const sessions = nodes.filter((n) => n.kind === "session");
-    const activeSessions = sessions.filter((n) => n.status === "active").length;
+    const nodes = [...state.rawNodes.values()];
+    const displayNodes = [...state.nodes.values()];
+    const clusters = displayNodes.filter((node) => node.isCluster);
+    const folded = clusters.reduce((sum, cluster) => sum + cluster.count, 0);
+    const harnesses = nodes.filter((node) => node.kind === "harness");
+    const providers = nodes.filter(
+      (node) => node.kind === "provider" && String(node.id).startsWith("llm:")
+    );
+    const providersUp = providers.filter((node) => node.status === "up").length;
+    const services = nodes.filter((node) => node.kind === "service");
+    const failed = services.filter((node) => node.status === "failed").length;
+    const sessions = nodes.filter((node) => node.kind === "session");
+    const activeSessions = sessions.filter((node) => node.status === "active").length;
 
     const chips = [
-      `<span class="stat"><b>${nodes.length}</b> узлов · <b>${state.edges.length}</b> связей</span>`,
-      `<span class="stat"><span class="dot ok"></span><b>${harnesses.length}</b> харнесов</span>`,
+      `<span class="stat"><b>${nodes.length}</b> узлов · <b>${state.rawEdges.length}</b> связей</span>`,
+      `<span class="stat"><span class="dot ok"></span><b>${harnesses.length}</b> ${plural(harnesses.length, "харнес", "харнеса", "харнесов")}</span>`,
       `<span class="stat"><span class="dot ${providersUp === providers.length ? "ok" : "bad"}"></span><b>${providersUp}/${providers.length}</b> LLM</span>`,
       `<span class="stat"><span class="dot ${failed ? "bad" : "ok"}"></span><b>${failed}</b> упавших</span>`,
       `<span class="stat"><span class="dot warn"></span><b>${activeSessions}</b> активных сессий</span>`,
     ];
+    if (clusters.length) {
+      chips.push(
+        `<span class="stat"><span class="dot warn"></span><b>${clusters.length}</b> ${plural(clusters.length, "кластер", "кластера", "кластеров")} · <b>${folded}</b> свёрнуто</span>`
+      );
+    }
     document.getElementById("stats").innerHTML = chips.join("");
   }
 
@@ -678,7 +945,7 @@
       .map(([kind, count]) => {
         const color = kindColor(kind);
         const off = state.hiddenKinds.has(kind) ? " off" : "";
-        return `<div class="legend-item${off}" data-kind="${kind}">
+        return `<div class="legend-item${off}" data-kind="${kind}" title="клик — скрыть/показать тип">
           <span class="swatch" style="color:${color}"></span>
           <span>${escapeHtml(kindLabel(kind))}</span>
           <span class="count">${count}</span>
@@ -695,9 +962,30 @@
     });
   }
 
+  function updateClusterButton() {
+    if (!clusterButton) return;
+    clusterButton.classList.toggle("active", state.ui.clusters);
+    clusterButton.textContent = state.ui.clusters ? "◧" : "◫";
+    clusterButton.title = state.ui.clusters
+      ? "Кластеры включены (G)"
+      : "Кластеры выключены (G)";
+  }
+
+  function toggleClusters() {
+    state.ui.clusters = !state.ui.clusters;
+    if (state.ui.clusters) state.expandedKinds.clear();
+    rebuildDisplay();
+    renderStats();
+    updateClusterButton();
+    state.alpha = 1;
+    if (state.selected && !state.nodes.has(state.selected)) closeDetails();
+  }
+
+  if (clusterButton) clusterButton.addEventListener("click", toggleClusters);
+
   // ---------- camera ----------
   function fitView() {
-    const nodes = [...state.nodes.values()].filter((n) => !state.hiddenKinds.has(n.kind));
+    const nodes = [...state.nodes.values()].filter((node) => !state.hiddenKinds.has(node.kind));
     if (!nodes.length) return;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const node of nodes) {
@@ -729,7 +1017,7 @@
     if (ev.key === "Enter") {
       const q = state.query.toLowerCase();
       const match = [...state.nodes.values()].find(
-        (n) => !isDimmed(n) && String(n.name).toLowerCase().includes(q)
+        (node) => !isDimmed(node) && String(node.name).toLowerCase().includes(q)
       );
       if (match) {
         selectNode(match.id);
@@ -818,7 +1106,7 @@
       if (msg.type === "snapshot") {
         applySnapshot(msg);
         const stamp = msg.generated_at ? new Date(msg.generated_at).toLocaleTimeString() : "";
-        setStatus(true, `live · ${msg.count ?? state.nodes.size} узлов · ${stamp}`);
+        setStatus(true, `live · ${msg.count ?? state.rawNodes.size} узлов · ${stamp}`);
       }
     });
     socket.addEventListener("close", () => {
@@ -831,7 +1119,7 @@
   // ---------- keyboard ----------
   document.addEventListener("keydown", (ev) => {
     const tag = (ev.target.tagName || "").toLowerCase();
-    const typing = tag === "input" || tag === "textarea";
+    const typing = tag === "input" || tag === "textarea" || ev.target.isContentEditable;
     if (ev.key === "Escape") {
       closeDetails();
       closeAsk();
@@ -844,8 +1132,30 @@
       search.focus();
     } else if (ev.key === "f" || ev.key === "F") {
       fitView();
+    } else if (ev.key === "g" || ev.key === "G") {
+      toggleClusters();
     }
   });
+
+  // ---------- settings hooks ----------
+  function applyUiSettings(ui) {
+    if (!ui || typeof ui !== "object") return;
+    if (typeof ui.clusters === "boolean") state.ui.clusters = ui.clusters;
+    if (Array.isArray(ui.cluster_kinds)) state.ui.clusterKinds = ui.cluster_kinds.slice();
+    if (Number.isFinite(Number(ui.cluster_min_count))) {
+      state.ui.clusterMin = Math.max(2, Number(ui.cluster_min_count));
+    }
+    if (ui.labels) state.ui.labels = ui.labels;
+    if (!state.ui.clusters) state.expandedKinds.clear();
+    rebuildDisplay();
+    renderStats();
+    renderLegend();
+    updateClusterButton();
+    state.alpha = 1;
+    if (state.selected && !state.nodes.has(state.selected)) closeDetails();
+  }
+
+  window.NekoScope = { applyUiSettings, fetchGraph, toggleClusters };
 
   // ---------- boot ----------
   const observer = new ResizeObserver(() => {
@@ -857,6 +1167,13 @@
 
   resize();
   renderLoop();
+  updateClusterButton();
   fetchGraph();
+  fetch("/api/settings")
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data) => {
+      if (data && data.values && data.values.ui) applyUiSettings(data.values.ui);
+    })
+    .catch(() => {});
   connect();
 })();

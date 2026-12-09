@@ -12,8 +12,8 @@ from typing import Any
 
 import httpx
 
-from .. import config
 from ..models import CollectResult, Edge, Node
+from ..settings import get_store
 
 
 def _deep_find(obj: Any, key: str) -> Any:
@@ -117,7 +117,7 @@ def collect() -> CollectResult:
     nodes: list[Node] = []
     edges: list[Edge] = []
 
-    for port in config.LLAMA_PORTS:
+    for port in get_store().current().collectors.llama_ports:
         info = _probe(port)
         procs = _proc_for_port(port) if info["healthy"] else None
         models = info["models"]

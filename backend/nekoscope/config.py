@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 APP_NAME = "NekoScope"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 TAGLINE = "живая карта агентской фермы"
 
 _HOME = Path.home()
