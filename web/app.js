@@ -45,8 +45,9 @@
   const statusBar = document.getElementById("status");
   const statusText = document.getElementById("status-text");
   const clusterButton = document.getElementById("btn-clusters");
-  const viewSelect = document.getElementById("view-select");
-  const viewSave = document.getElementById("view-save");
+  const hintEl = document.getElementById("hint");
+  const viewsBtn = document.getElementById("views-btn");
+  const viewsPopover = document.getElementById("views-popover");
   const palette = document.getElementById("palette");
   const paletteInput = document.getElementById("palette-input");
   const paletteList = document.getElementById("palette-list");
@@ -71,6 +72,8 @@
     },
     semanticMode: "auto",
     views: [],
+    pendingSelect: null,
+    clickTarget: null,
     selected: null,
     hover: null,
     query: "",
@@ -281,14 +284,53 @@
 
   function semanticModeForZoom(zoom) {
     if (!state.ui.semanticZoom) return "auto";
-    if (zoom < 0.45) return "collapse";
-    if (zoom > 1.25) return "expand";
+    if (zoom < 0.55) return "collapse";
+    if (zoom > 1.12) return "expand";
     return "auto";
+  }
+
+  function spreadClusterMembers(kind) {
+    const cluster = state.clusterNodes.get(kind);
+    const members = [...state.rawNodes.values()].filter((node) => node.kind === kind);
+    if (!members.length) return;
+    const centerX = cluster ? cluster.x : members.reduce((sum, node) => sum + node.x, 0) / members.length;
+    const centerY = cluster ? cluster.y : members.reduce((sum, node) => sum + node.y, 0) / members.length;
+    const radius = Math.max(70, 16 * Math.sqrt(members.length));
+    members.forEach((member, index) => {
+      const angle = index * 2.399963229728653;
+      const distance = 38 + radius * Math.sqrt((index + 1) / members.length);
+      member.x = centerX + Math.cos(angle) * distance;
+      member.y = centerY + Math.sin(angle) * distance;
+      member.vx = 0;
+      member.vy = 0;
+      member.placed = true;
+    });
+  }
+
+  let hintTimer = null;
+  function flashHint(text) {
+    if (!hintEl) return;
+    if (!hintEl.dataset.original) hintEl.dataset.original = hintEl.textContent;
+    hintEl.textContent = text;
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => {
+      hintEl.textContent = hintEl.dataset.original;
+    }, 1600);
   }
 
   function updateSemanticZoom() {
     const mode = semanticModeForZoom(state.view.k);
     if (mode === state.semanticMode) return;
+    if (mode === "expand") {
+      for (const kind of state.ui.clusterKinds) {
+        if (state.clusterNodes.has(kind) && !state.expandedKinds.has(kind)) {
+          spreadClusterMembers(kind);
+        }
+      }
+      flashHint("semantic zoom: узлы");
+    } else if (mode === "collapse" && state.ui.semanticZoom) {
+      flashHint("semantic zoom: кластеры");
+    }
     state.semanticMode = mode;
     rebuildDisplay();
     renderStats();
@@ -676,11 +718,13 @@
   canvas.addEventListener("pointerdown", (ev) => {
     const { x, y } = localPoint(ev);
     const node = hitTest(x, y);
+    clearTimeout(state.pendingSelect);
+    state.pendingSelect = null;
+    state.clickTarget = node ? node.id : null;
     state.moved = 0;
     if (node) {
       state.draggingNode = node.id;
       node.dragging = true;
-      selectNode(node.id);
     } else {
       state.panning = true;
       state.panStart = {
@@ -733,11 +777,27 @@
   });
 
   canvas.addEventListener("pointerup", (ev) => {
+    const clickedId = state.clickTarget;
+    const moved = state.moved;
+    state.clickTarget = null;
     if (state.draggingNode) {
       const node = state.nodes.get(state.draggingNode);
       if (node) node.dragging = false;
       state.draggingNode = null;
-    } else if (state.panning && state.moved < 5) {
+      if (moved < 5) {
+        const clicked = clickedId ? state.nodes.get(clickedId) : null;
+        if (clicked) {
+          if (clicked.isCluster) {
+            state.pendingSelect = setTimeout(() => {
+              selectNode(clicked.id);
+              state.pendingSelect = null;
+            }, 230);
+          } else {
+            selectNode(clicked.id);
+          }
+        }
+      }
+    } else if (state.panning && moved < 5) {
       selectNode(null);
     }
     state.panning = false;
@@ -757,6 +817,8 @@
     const { x, y } = localPoint(ev);
     const node = hitTest(x, y);
     if (!node) return;
+    clearTimeout(state.pendingSelect);
+    state.pendingSelect = null;
     if (node.isCluster) expandKind(node.kind);
     else focusNode(node.id);
   });
@@ -767,7 +829,8 @@
       ev.preventDefault();
       const { x, y } = localPoint(ev);
       const before = screenToWorld(x, y);
-      const factor = Math.exp(-ev.deltaY * 0.0013);
+      const delta = ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 100 : 1);
+      const factor = Math.exp(-clamp(delta, -600, 600) * 0.0013);
       state.view.k = clamp(state.view.k * factor, 0.12, 4);
       const after = screenToWorld(x, y);
       state.view.x += before.x - after.x;
@@ -956,6 +1019,7 @@
   }
 
   function expandKind(kind) {
+    if (state.clusterNodes.has(kind)) spreadClusterMembers(kind);
     state.expandedKinds.add(kind);
     rebuildDisplay();
     renderStats();
@@ -1217,23 +1281,39 @@
       if (!response.ok) return;
       const data = await response.json();
       state.views = data.views || [];
-      populateViewSelect(selectedId);
+      renderViewsPopover(selectedId);
     } catch (err) {
       /* views are optional */
     }
   }
 
-  function populateViewSelect(selectedId = "") {
-    if (!viewSelect) return;
-    viewSelect.innerHTML =
-      `<option value="">виды…</option>` +
-      state.views
-        .map(
-          (view) =>
-            `<option value="${escapeHtml(view.id)}">${escapeHtml(view.name)}</option>`
-        )
-        .join("");
-    if (selectedId) viewSelect.value = selectedId;
+  function renderViewsPopover(activeId = "") {
+    if (!viewsPopover) return;
+    const items = state.views
+      .map(
+        (view) => `<div class="views-item${view.id === activeId ? " active" : ""}" data-view-open="${escapeHtml(view.id)}">
+          <span class="views-name">${escapeHtml(view.name)}</span>
+          <button class="views-delete" data-view-remove="${escapeHtml(view.id)}" title="Удалить вид">×</button>
+        </div>`
+      )
+      .join("");
+    viewsPopover.innerHTML =
+      (items || `<div class="views-empty">пока нет сохранённых видов</div>`) +
+      `<div class="views-footer"><button id="views-save">Сохранить текущий вид</button></div>`;
+  }
+
+  function closeViewsPopover() {
+    if (viewsPopover) viewsPopover.classList.add("hidden");
+  }
+
+  async function deleteViewById(id) {
+    try {
+      const response = await fetch("/api/views/" + encodeURIComponent(id), { method: "DELETE" });
+      if (!response.ok) throw new Error(response.status);
+      await refreshViews();
+    } catch (err) {
+      console.warn("view delete failed", err);
+    }
   }
 
   function getCurrentView() {
@@ -1263,11 +1343,11 @@
     if (!name || !name.trim()) return;
     try {
       await saveView(name.trim());
-      if (viewSave) {
-        const previous = viewSave.textContent;
-        viewSave.textContent = "✓";
+      if (viewsBtn) {
+        const previous = viewsBtn.textContent;
+        viewsBtn.textContent = "Сохранено";
         setTimeout(() => {
-          viewSave.textContent = previous;
+          viewsBtn.textContent = previous;
         }, 1500);
       }
     } catch (err) {
@@ -1310,15 +1390,40 @@
 
   function applyViewById(id) {
     const record = state.views.find((view) => view.id === id);
-    if (record) applyView(record.view);
+    if (record) {
+      applyView(record.view);
+      renderViewsPopover(id);
+      closeViewsPopover();
+    }
   }
 
-  if (viewSelect) {
-    viewSelect.addEventListener("change", () => {
-      if (viewSelect.value) applyViewById(viewSelect.value);
+  if (viewsBtn && viewsPopover) {
+    viewsBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      renderViewsPopover();
+      viewsPopover.classList.toggle("hidden");
+    });
+    viewsPopover.addEventListener("click", (ev) => {
+      const open = ev.target.closest("[data-view-open]");
+      if (open) {
+        applyViewById(open.dataset.viewOpen);
+        return;
+      }
+      const remove = ev.target.closest("[data-view-remove]");
+      if (remove) {
+        ev.stopPropagation();
+        deleteViewById(remove.dataset.viewRemove);
+        return;
+      }
+      if (ev.target.closest("#views-save")) {
+        closeViewsPopover();
+        saveViewPrompt();
+      }
+    });
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest(".views-menu")) closeViewsPopover();
     });
   }
-  if (viewSave) viewSave.addEventListener("click", saveViewPrompt);
 
   // ---------- command palette ----------
   let paletteItems = [];

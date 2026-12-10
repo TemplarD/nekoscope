@@ -20,10 +20,10 @@
       <div id="stats" class="stats"></div>
       <div class="tools">
         <input id="search" type="search" placeholder="поиск узлов…  ( / )" autocomplete="off" spellcheck="false">
-        <select id="view-select" class="ghost-select" title="Сохранённые виды">
-          <option value="">виды…</option>
-        </select>
-        <button id="view-save" class="ghost" title="Сохранить текущий вид">💾</button>
+        <div class="views-menu">
+          <button id="views-btn" class="ghost" title="Сохранённые виды">Виды ▾</button>
+          <div id="views-popover" class="popover hidden"></div>
+        </div>
         <button id="btn-fit" class="ghost" title="Вписать граф в экран (F)">⤢</button>
         <button id="btn-clusters" class="ghost" title="Кластеры (G)">◧</button>
         <button id="btn-settings" class="ghost" title="Настройки">⚙</button>
