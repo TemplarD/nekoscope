@@ -21,6 +21,7 @@ from .copilot import ask_copilot
 from .db import GraphDB
 from .groups import GroupService
 from .models import Edge, Node
+from .query import query_snapshot
 from .settings import (
     EndpointSettings,
     Settings,
@@ -83,6 +84,7 @@ def create_app(
         store = get_store()
     db = GraphDB(db_path or config.DB_PATH)
     views = ViewStore(views_dir or (config.DATA_DIR / "views"))
+    views.ensure_defaults()
     groups = GroupService(db)
     bus = LiveBus()
     runtime: dict[str, Any] = {"last_refresh": 0.0, "errors": [], "refresh_ms": 0}
@@ -113,6 +115,7 @@ def create_app(
             )
         )
         db.upsert_many(result.nodes, result.edges)
+        db.refresh_session_statuses()
         groups.refresh_all()
         snapshot = db.snapshot()
         snapshot["errors"] = result.errors
@@ -169,6 +172,27 @@ def create_app(
         snapshot["errors"] = runtime["errors"]
         snapshot["refresh_ms"] = runtime["refresh_ms"]
         return snapshot
+
+    @app.get("/api/query")
+    def query(
+        kind: str = "",
+        status: str = "",
+        q: str = "",
+        since: str = "",
+        until: str = "",
+        date_field: str = "",
+        limit: int = 500,
+    ) -> dict[str, Any]:
+        return query_snapshot(
+            db.snapshot(),
+            kind=kind,
+            status=status,
+            q=q,
+            since=since,
+            until=until,
+            date_field=date_field,
+            limit=limit,
+        )
 
     @app.get("/api/stats")
     def stats() -> dict[str, Any]:

@@ -3,14 +3,15 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from nekoscope.api import create_app
+from nekoscope.views import ViewStore
 
 
-def make_client(tmp_path):
+def make_client(tmp_path, views_dir=None):
     app = create_app(
         db_path=tmp_path / "graph.kuzu",
         enable_collectors=False,
         settings_path=tmp_path / "config.toml",
-        views_dir=tmp_path / "views",
+        views_dir=views_dir or (tmp_path / "views"),
     )
     return TestClient(app)
 
@@ -60,9 +61,27 @@ def test_settings_rejects_duplicate_endpoints(tmp_path):
         assert response.status_code == 422
 
 
+def test_default_views_seeded_once(tmp_path):
+    store = ViewStore(tmp_path / "views")
+    store.ensure_defaults()
+    assert len(store.list()) == 5
+    store.delete("default-groups")
+    assert len(store.list()) == 4
+
+    reopened = ViewStore(tmp_path / "views")
+    reopened.ensure_defaults()
+    assert len(reopened.list()) == 4
+
+
 def test_views_roundtrip(tmp_path):
-    with make_client(tmp_path) as client:
-        assert client.get("/api/views").json()["views"] == []
+    with make_client(tmp_path, views_dir=tmp_path / "views-roundtrip") as client:
+        initial = client.get("/api/views").json()["views"]
+        assert len(initial) == 5
+        names = {view["name"] for view in initial}
+        assert {"Вся ферма", "Активные сессии", "Проблемы", "LLM-стек", "Группы"} <= names
+        active = next(view for view in initial if view["id"] == "default-active-sessions")
+        assert active["view"]["mode"] == "db"
+        assert active["view"]["dbFilters"]["status"] == "active"
 
         saved = client.put(
             "/api/views",
@@ -74,9 +93,9 @@ def test_views_roundtrip(tmp_path):
         assert record["view"]["camera"]["k"] == 1.2
 
         listed = client.get("/api/views").json()["views"]
-        assert len(listed) == 1
+        assert len(listed) == 6
 
         deleted = client.delete(f"/api/views/{record['id']}")
         assert deleted.status_code == 200
         assert deleted.json()["deleted"] is True
-        assert client.get("/api/views").json()["views"] == []
+        assert len(client.get("/api/views").json()["views"]) == 5

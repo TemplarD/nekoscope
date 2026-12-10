@@ -118,7 +118,17 @@ button.accent {
 }
 button.accent:hover { filter: brightness(1.06); }
 
-button.ghost { width: 38px; height: 38px; font-size: 16px; }
+button.ghost {
+  width: auto;
+  min-width: 38px;
+  min-height: 38px;
+  height: auto;
+  padding: 6px 11px;
+  font-size: 13px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 button.icon { width: 30px; height: 30px; font-size: 18px; line-height: 1; background: transparent; border: none; color: var(--muted); }
 button.icon:hover { color: var(--text); }
 
@@ -870,3 +880,151 @@ a.wiki-link:hover { color: var(--text); border-bottom-color: var(--text); }
 .modal-actions .danger { margin-right: auto; color: var(--bad); border-color: rgba(255, 95, 109, 0.35); }
 .modal-actions .danger.hidden { display: none; }
 .form-error { min-height: 16px; margin-top: 6px; color: var(--bad); font-size: 11.5px; }
+
+/* ---------- map / database mode ---------- */
+.view-mode {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(10, 15, 24, 0.82);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--shadow);
+}
+.view-mode button {
+  padding: 6px 13px;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+}
+.view-mode button:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+.view-mode button.active { color: var(--accent); background: rgba(126, 231, 255, 0.13); }
+
+.db-view {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 64px 16px 16px;
+  background:
+    radial-gradient(circle at 30% 0%, rgba(126, 231, 255, 0.06), transparent 44%),
+    rgba(6, 10, 17, 0.98);
+}
+.db-view.hidden { display: none; }
+body.db-mode #legend, body.db-mode #hint { display: none; }
+
+.db-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.db-filters, .db-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.db-filters input[type="search"], .db-filters select, .db-date input {
+  height: 34px;
+  padding: 0 9px;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
+  font: 12px/1.2 inherit;
+}
+.db-filters input[type="search"] { width: 220px; }
+.db-filters input::placeholder { color: var(--muted); }
+.db-filters select option { background: #0e1420; color: var(--text); }
+.db-date { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; }
+.db-when { color: var(--muted); white-space: nowrap; font-size: 11px; }
+.db-actions .small { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.db-actions button { min-height: 34px; padding: 5px 10px; font-size: 11.5px; }
+.db-actions button:disabled { opacity: 0.45; cursor: default; }
+
+.db-table-wrap {
+  flex: 1;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(10, 15, 24, 0.72);
+}
+.db-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.db-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 10px;
+  text-align: left;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  background: #0d1420;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+.db-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.db-table tbody tr { cursor: pointer; }
+.db-table tbody tr:hover { background: rgba(255, 255, 255, 0.035); }
+.db-table tbody tr.selected { background: rgba(126, 231, 255, 0.075); }
+.db-check { width: 30px; }
+.db-check input, .db-card-check input { accent-color: var(--accent); }
+.db-name { font-weight: 600; color: var(--text); line-height: 1.35; }
+.db-id { margin-top: 2px; color: var(--muted); font: 10px/1.3 ui-monospace, monospace; word-break: break-all; }
+.db-kind { font-size: 11px; white-space: nowrap; }
+.db-status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.db-view .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.db-view .dot.ok { background: var(--ok); box-shadow: 0 0 7px var(--ok); }
+.db-view .dot.warn { background: var(--warn); }
+.db-view .dot.bad { background: var(--bad); box-shadow: 0 0 7px var(--bad); }
+.db-date { color: var(--muted); white-space: nowrap; font-size: 11px; }
+.db-summary { color: var(--muted); max-width: 420px; line-height: 1.4; }
+.db-empty { padding: 28px; color: var(--muted); text-align: center; }
+.db-table .db-empty { text-align: center; }
+
+.db-list {
+  flex: 1;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+  align-content: start;
+}
+.db-list.hidden { display: none; }
+.db-card {
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(10, 15, 24, 0.78);
+  cursor: pointer;
+}
+.db-card:hover { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.035); }
+.db-card.selected { border-color: rgba(126, 231, 255, 0.45); background: rgba(126, 231, 255, 0.06); }
+.db-card-check { padding-top: 2px; }
+.db-card-main { flex: 1; min-width: 0; }
+.db-card-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 10.5px; color: var(--muted); }
+.db-card .db-name { margin-top: 5px; font-size: 12.5px; }
+.db-card .db-summary { margin-top: 5px; max-width: none; font-size: 11.5px; }
+.db-props { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.db-prop {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 5px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.035);
+  border-radius: 4px;
+  font: 9.5px/1.3 ui-monospace, monospace;
+}

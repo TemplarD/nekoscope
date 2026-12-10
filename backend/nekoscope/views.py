@@ -17,6 +17,72 @@ from typing import Any
 MAX_VIEWS = 100
 MAX_VIEW_BYTES = 200_000
 
+DEFAULT_VIEWS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "default-overview",
+        "name": "Вся ферма",
+        "view": {
+            "mode": "map",
+            "hiddenKinds": [],
+            "query": "",
+            "expandedKinds": [],
+            "ui": {
+                "clusters": True,
+                "clusterKinds": ["session", "model"],
+                "clusterMin": 8,
+                "labels": "auto",
+                "semanticZoom": True,
+                "sizeBy": "degree",
+            },
+        },
+    },
+    {
+        "id": "default-active-sessions",
+        "name": "Активные сессии",
+        "view": {
+            "mode": "db",
+            "dbFilters": {"q": "", "kind": "session", "status": "active", "since": "", "until": ""},
+            "dbListMode": False,
+        },
+    },
+    {
+        "id": "default-problems",
+        "name": "Проблемы",
+        "view": {
+            "mode": "db",
+            "dbFilters": {"q": "", "kind": "", "status": "failed", "since": "", "until": ""},
+            "dbListMode": False,
+        },
+    },
+    {
+        "id": "default-llm-stack",
+        "name": "LLM-стек",
+        "view": {
+            "mode": "map",
+            "hiddenKinds": ["session", "machine"],
+            "query": "",
+            "expandedKinds": [],
+            "ui": {
+                "clusters": True,
+                "clusterKinds": ["model"],
+                "clusterMin": 8,
+                "labels": "auto",
+                "semanticZoom": True,
+                "sizeBy": "rss_mb",
+            },
+        },
+    },
+    {
+        "id": "default-groups",
+        "name": "Группы",
+        "view": {
+            "mode": "db",
+            "dbFilters": {"q": "", "kind": "group", "status": "", "since": "", "until": ""},
+            "dbListMode": True,
+        },
+    },
+)
+
 
 def _slug(name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
@@ -47,6 +113,29 @@ class ViewStore:
                     items.append(data)
             items.sort(key=lambda item: item.get("updated", ""), reverse=True)
             return items
+
+    def ensure_defaults(self) -> None:
+        """Seed built-in views once; a deleted default does not come back."""
+        marker = self.directory / ".defaults-v1"
+        if marker.exists():
+            return
+        with self._lock:
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            for item in DEFAULT_VIEWS:
+                path = self._path(item["id"])
+                if path.exists():
+                    continue
+                record = {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "updated": now,
+                    "default": True,
+                    "view": item["view"],
+                }
+                temporary = self.directory / f".{item['id']}.tmp"
+                temporary.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+                temporary.replace(path)
+            marker.write_text(now, encoding="utf-8")
 
     def save(self, name: str, view: dict[str, Any]) -> dict[str, Any]:
         name = name.strip()

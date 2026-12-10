@@ -62,6 +62,21 @@
   const groupTitle = document.getElementById("group-title");
   const groupSubmit = document.getElementById("group-submit");
   const groupDelete = document.getElementById("group-delete");
+  const dbView = document.getElementById("db-view");
+  const dbSearch = document.getElementById("db-search");
+  const dbKind = document.getElementById("db-kind");
+  const dbStatus = document.getElementById("db-status");
+  const dbSince = document.getElementById("db-since");
+  const dbUntil = document.getElementById("db-until");
+  const dbRows = document.getElementById("db-rows");
+  const dbList = document.getElementById("db-list");
+  const dbTableWrap = document.querySelector("#db-view .db-table-wrap");
+  const dbCount = document.getElementById("db-count");
+  const dbGroup = document.getElementById("db-group");
+  const dbListToggle = document.getElementById("db-list-toggle");
+  const dbCheckAll = document.getElementById("db-check-all");
+  const modeMap = document.getElementById("mode-map");
+  const modeDb = document.getElementById("mode-db");
 
   const state = {
     rawNodes: new Map(),
@@ -86,8 +101,12 @@
     pendingSelect: null,
     clickTarget: null,
     selected: null,
+    multiSelected: new Set(),
     detailTab: "info",
     groupEditing: null,
+    mode: "map",
+    dbFilters: { q: "", kind: "", status: "", since: "", until: "" },
+    dbListMode: false,
     hover: null,
     query: "",
     view: { x: 0, y: 0, k: 1 },
@@ -420,14 +439,25 @@
     renderLegend();
     updateClusterButton();
 
-    if (state.selected) {
+    for (const id of [...state.multiSelected]) {
+      if (!incoming.has(id)) state.multiSelected.delete(id);
+    }
+
+    if (state.multiSelected.size > 1) {
+      state.selected = null;
+      renderMultiDetails([...state.multiSelected]);
+    } else if (state.selected) {
       const displayNode = state.nodes.get(state.selected);
       if (!displayNode) closeDetails();
       else if (details.dataset.open === "1") {
         if (displayNode.isCluster) renderClusterDetails(displayNode);
         else if (state.detailTab !== "wiki") loadDetails(state.selected);
       }
+    } else if (state.multiSelected.size === 1) {
+      showSingleNode([...state.multiSelected][0]);
     }
+    renderDbTable();
+    renderDbSelection();
   }
 
   // ---------- physics ----------
@@ -596,13 +626,14 @@
 
       const isSelected = node === selected;
       const isHover = node === hover;
+      const isMulti = state.multiSelected.has(node.id);
 
       if (node.isCluster) {
         drawCluster(node, p, r, isSelected, isHover);
         continue;
       }
 
-      if (isSelected || isHover) {
+      if (isSelected || isHover || isMulti) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, r + 4, 0, TAU);
         ctx.fillStyle = color + "22";
@@ -613,16 +644,16 @@
       ctx.arc(p.x, p.y, r, 0, TAU);
       ctx.fillStyle = "rgba(10,14,22,0.96)";
       ctx.fill();
-      ctx.lineWidth = isSelected ? 3 : 2;
+      ctx.lineWidth = isSelected || isMulti ? 3 : 2;
       ctx.strokeStyle = color;
-      if (isSelected || isHover) {
+      if (isSelected || isHover || isMulti) {
         ctx.shadowColor = color;
         ctx.shadowBlur = 22;
       }
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      if (isSelected) {
+      if (isSelected || isMulti) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, r + 9, 0, TAU);
         ctx.setLineDash([3, 4]);
@@ -638,11 +669,11 @@
       ctx.fillStyle = dot;
       ctx.fill();
 
-      if (labelsVisible(isHover, isSelected)) {
-        ctx.font = `${isSelected ? "600 " : ""}11px ui-sans-serif, system-ui, sans-serif`;
+      if (labelsVisible(isHover || isMulti, isSelected)) {
+        ctx.font = `${isSelected || isMulti ? "600 " : ""}11px ui-sans-serif, system-ui, sans-serif`;
         ctx.textAlign = "center";
-        ctx.fillStyle = isSelected ? "#f2f6fc" : "rgba(224,232,244,0.82)";
-        ctx.fillText(truncate(node.name, isSelected ? 30 : 24), p.x, p.y + r + 14);
+        ctx.fillStyle = isSelected || isMulti ? "#f2f6fc" : "rgba(224,232,244,0.82)";
+        ctx.fillText(truncate(node.name, isSelected || isMulti ? 30 : 24), p.x, p.y + r + 14);
       }
     }
     ctx.globalAlpha = 1;
@@ -805,6 +836,8 @@
               selectNode(clicked.id);
               state.pendingSelect = null;
             }, 230);
+          } else if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+            toggleMultiSelection(clicked.id);
           } else {
             selectNode(clicked.id);
           }
@@ -881,6 +914,15 @@
 
   // ---------- selection & details ----------
   function selectNode(id) {
+    state.multiSelected.clear();
+    if (!id) {
+      closeDetails();
+      return;
+    }
+    showSingleNode(id);
+  }
+
+  function showSingleNode(id) {
     state.selected = id;
     if (!id) {
       closeDetails();
@@ -897,6 +939,144 @@
     } else {
       if (detailTabs) detailTabs.classList.remove("hidden");
       loadDetails(id);
+    }
+  }
+
+  function toggleMultiSelection(id) {
+    if (!state.rawNodes.has(id) && !state.nodes.has(id)) return;
+    if (state.selected && !state.multiSelected.size) {
+      const current = state.nodes.get(state.selected);
+      if (current && !current.isCluster) state.multiSelected.add(state.selected);
+    }
+    if (state.multiSelected.has(id)) state.multiSelected.delete(id);
+    else state.multiSelected.add(id);
+    applyMultiSelection();
+  }
+
+  function applyMultiSelection() {
+    const ids = [...state.multiSelected].filter(
+      (id) => state.rawNodes.has(id) || state.nodes.has(id)
+    );
+    state.multiSelected = new Set(ids);
+    if (!ids.length) {
+      state.selected = null;
+      closeDetails();
+      return;
+    }
+    if (ids.length === 1) {
+      showSingleNode(ids[0]);
+    } else {
+      state.selected = null;
+      renderMultiDetails(ids);
+    }
+    renderDbSelection();
+  }
+
+  function clearMultiSelection() {
+    state.multiSelected.clear();
+    closeDetails();
+    renderDbSelection();
+  }
+
+  function renderMultiDetails(ids) {
+    if (detailTabs) detailTabs.classList.add("hidden");
+    const chip = document.getElementById("det-kind");
+    chip.textContent = "выбор";
+    chip.style.color = kindColor("group");
+    document.getElementById("det-name").textContent = `${ids.length} узлов`;
+
+    const nodes = ids
+      .map((id) => state.rawNodes.get(id) || state.nodes.get(id))
+      .filter(Boolean);
+    const countBy = (key) => {
+      const counts = new Map();
+      for (const node of nodes) counts.set(node[key], (counts.get(node[key]) || 0) + 1);
+      return [...counts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([value, count]) => `${kindLabel(value)} ×${count}`)
+        .join(", ");
+    };
+    const statusCounts = new Map();
+    for (const node of nodes) {
+      const status = node.status || "—";
+      statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
+    }
+    const statusLine = [...statusCounts.entries()]
+      .map(([status, count]) => `${status} ×${count}`)
+      .join(", ");
+
+    const skip = new Set(["session_id"]);
+    const common = {};
+    const firstProps = nodes[0]?.props || {};
+    for (const [key, value] of Object.entries(firstProps)) {
+      if (skip.has(key)) continue;
+      if (
+        nodes.every(
+          (node) => JSON.stringify((node.props || {})[key]) === JSON.stringify(value)
+        )
+      ) {
+        common[key] = value;
+      }
+    }
+    const commonRows = Object.entries(common)
+      .map(
+        ([key, value]) =>
+          `<div class="kv-row"><div class="k">${escapeHtml(key)}</div><div class="v">${escapeHtml(
+            truncate(typeof value === "object" ? JSON.stringify(value) : String(value), 220)
+          )}</div></div>`
+      )
+      .join("");
+
+    const nodeRows = nodes
+      .map(
+        (node) => `<div class="link-row" data-multi-node="${escapeHtml(node.id)}">
+          <span class="dot ${statusClass(node.status)}"></span>
+          <span class="link-name">${escapeHtml(node.name)}</span>
+          <span class="link-kind">${escapeHtml(kindLabel(node.kind))}</span>
+        </div>`
+      )
+      .join("");
+
+    const body = document.getElementById("det-body");
+    body.innerHTML = `
+      <div class="det-sec">
+        <div class="det-summary">Выбрано <b>${nodes.length}</b> ${plural(
+          nodes.length,
+          "узел",
+          "узла",
+          "узлов"
+        )}. Shift/Ctrl-клик по карте добавляет или убирает узел.</div>
+      </div>
+      <div class="det-sec"><h3>Типы</h3><div class="det-summary">${escapeHtml(countBy("kind"))}</div></div>
+      <div class="det-sec"><h3>Статусы</h3><div class="det-summary">${escapeHtml(statusLine)}</div></div>
+      <div class="det-sec"><h3>Общие свойства</h3>${
+        commonRows ? `<div class="kv">${commonRows}</div>` : `<div class="det-summary">общих свойств нет</div>`
+      }</div>
+      <div class="det-sec"><h3>Состав (${nodes.length})</h3><div class="links">${nodeRows}</div></div>
+      <div class="det-sec"><div class="det-actions">
+        <button id="multi-group" class="accent">＋ В группу (${nodes.length})</button>
+        <button id="multi-clear" class="ghost">Снять выделение</button>
+        <button id="multi-copy" class="ghost">Копировать id</button>
+      </div></div>
+    `;
+
+    body.querySelectorAll("[data-multi-node]").forEach((row) => {
+      row.addEventListener("click", () => selectNode(row.dataset.multiNode));
+    });
+    const groupButton = body.querySelector("#multi-group");
+    if (groupButton) groupButton.addEventListener("click", () => openGroupModal(ids));
+    const clearButton = body.querySelector("#multi-clear");
+    if (clearButton) clearButton.addEventListener("click", clearMultiSelection);
+    const copyButton = body.querySelector("#multi-copy");
+    if (copyButton) {
+      copyButton.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(ids.join("\n"));
+          flashHint("id скопированы");
+        } catch (error) {
+          flashHint("буфер обмена недоступен");
+        }
+      });
     }
   }
 
@@ -1279,7 +1459,12 @@
         return;
       }
     }
-    const selected = new Set(group ? group.members.map((member) => member.id) : preselectId ? [preselectId] : []);
+    const preselect = Array.isArray(preselectId)
+      ? preselectId
+      : preselectId
+        ? [preselectId]
+        : [];
+    const selected = new Set(group ? group.members.map((member) => member.id) : preselect);
     groupNameInput.value = group ? group.name : "";
     groupColorInput.value = (group && group.props && group.props.color) || "#c4a7ff";
     groupTagsInput.value =
@@ -1415,6 +1600,7 @@
     details.classList.add("hidden");
     details.dataset.open = "0";
     state.selected = null;
+    state.multiSelected.clear();
     state.detailTab = "info";
   }
 
@@ -1434,6 +1620,279 @@
   }
 
   // ---------- stats & legend ----------
+  function dbNodeDate(node) {
+    const props = node.props || {};
+    for (const key of ["last_activity_at", "started_at", "updated_at", "created_at"]) {
+      const raw = props[key];
+      if (!raw) continue;
+      const dt = new Date(raw);
+      if (!Number.isNaN(dt.getTime())) return dt;
+    }
+    return null;
+  }
+
+  function dbTime(dt) {
+    if (!dt) return "—";
+    return dt.toLocaleString("ru-RU", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function dbFilteredNodes() {
+    const f = state.dbFilters;
+    const q = f.q.trim().toLowerCase();
+    const since = f.since ? new Date(f.since + "T00:00:00") : null;
+    const until = f.until ? new Date(f.until + "T23:59:59.999") : null;
+    return [...state.rawNodes.values()]
+      .filter((node) => {
+        if (f.kind && node.kind !== f.kind) return false;
+        if (f.status && node.status !== f.status) return false;
+        if (q) {
+          const haystack = `${node.id} ${node.name} ${node.summary || ""} ${node.kind} ${
+            node.status || ""
+          } ${JSON.stringify(node.props || {})}`.toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        if (since || until) {
+          const dt = dbNodeDate(node);
+          if (!dt) return false;
+          if (since && dt < since) return false;
+          if (until && dt > until) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const da = dbNodeDate(a)?.getTime() || 0;
+        const dbb = dbNodeDate(b)?.getTime() || 0;
+        if (da !== dbb) return dbb - da;
+        return `${a.kind}:${a.name}`.localeCompare(`${b.kind}:${b.name}`, "ru");
+      });
+  }
+
+  function renderDbFilters() {
+    if (!dbKind || !dbStatus) return;
+    const kinds = [...new Set([...state.rawNodes.values()].map((node) => node.kind))].sort(
+      (a, b) => kindLabel(a).localeCompare(kindLabel(b), "ru")
+    );
+    const statuses = [
+      ...new Set([...state.rawNodes.values()].map((node) => node.status).filter(Boolean)),
+    ].sort();
+    const kindValue = state.dbFilters.kind;
+    const statusValue = state.dbFilters.status;
+    dbKind.innerHTML =
+      `<option value="">все типы</option>` +
+      kinds.map((kind) => `<option value="${escapeHtml(kind)}">${escapeHtml(kindLabel(kind))}</option>`).join("");
+    dbStatus.innerHTML =
+      `<option value="">все статусы</option>` +
+      statuses
+        .map((status) => `<option value="${escapeHtml(status)}">${escapeHtml(status)}</option>`)
+        .join("");
+    dbKind.value = kindValue;
+    dbStatus.value = statusValue;
+  }
+
+  function dbRowHtml(node) {
+    const dt = dbNodeDate(node);
+    const profile = (node.props || {}).profile || (node.props || {}).gateway_state || "—";
+    const checked = state.multiSelected.has(node.id) ? "checked" : "";
+    return `<tr data-db-id="${escapeHtml(node.id)}">
+      <td class="db-check"><input type="checkbox" data-db-check value="${escapeHtml(node.id)}" ${checked}></td>
+      <td><div class="db-name">${escapeHtml(node.name)}</div><div class="db-id">${escapeHtml(node.id)}</div></td>
+      <td><span class="db-kind" style="color:${kindColor(node.kind)}">${escapeHtml(kindLabel(node.kind))}</span></td>
+      <td><span class="db-status"><span class="dot ${statusClass(node.status)}"></span>${escapeHtml(node.status || "—")}</span></td>
+      <td>${escapeHtml(String(profile))}</td>
+      <td class="db-when">${escapeHtml(dbTime(dt))}</td>
+      <td class="db-summary">${escapeHtml(truncate(node.summary || "", 140))}</td>
+    </tr>`;
+  }
+
+  function dbCardHtml(node) {
+    const dt = dbNodeDate(node);
+    const props = Object.entries(node.props || {})
+      .filter(([, value]) => value !== null && value !== "" && value !== undefined)
+      .slice(0, 4)
+      .map(
+        ([key, value]) =>
+          `<span class="db-prop">${escapeHtml(key)}=${escapeHtml(
+            truncate(typeof value === "object" ? JSON.stringify(value) : String(value), 60)
+          )}</span>`
+      )
+      .join("");
+    return `<article class="db-card" data-db-id="${escapeHtml(node.id)}">
+      <label class="db-card-check"><input type="checkbox" data-db-check value="${escapeHtml(node.id)}" ${
+        state.multiSelected.has(node.id) ? "checked" : ""
+      }></label>
+      <div class="db-card-main">
+        <div class="db-card-head"><span class="db-kind" style="color:${kindColor(node.kind)}">${escapeHtml(
+          kindLabel(node.kind)
+        )}</span><span class="db-status"><span class="dot ${statusClass(node.status)}"></span>${escapeHtml(
+          node.status || "—"
+        )}</span><span class="db-when">${escapeHtml(dbTime(dt))}</span></div>
+        <div class="db-name">${escapeHtml(node.name)}</div>
+        <div class="db-id">${escapeHtml(node.id)}</div>
+        ${node.summary ? `<div class="db-summary">${escapeHtml(node.summary)}</div>` : ""}
+        ${props ? `<div class="db-props">${props}</div>` : ""}
+      </div>
+    </article>`;
+  }
+
+  function bindDbRows(container) {
+    container.querySelectorAll("[data-db-id]").forEach((row) => {
+      row.addEventListener("click", (ev) => {
+        if (ev.target.closest("input")) return;
+        selectNode(row.dataset.dbId);
+      });
+      const check = row.querySelector("input[data-db-check]");
+      if (!check) return;
+      check.addEventListener("change", () => {
+        const ids = [...container.querySelectorAll("input[data-db-check]:checked")].map(
+          (input) => input.value
+        );
+        state.multiSelected = new Set(ids);
+        applyMultiSelection();
+      });
+    });
+  }
+
+  function renderDbTable() {
+    if (!dbRows || state.mode !== "db") return;
+    renderDbFilters();
+    const nodes = dbFilteredNodes();
+    const tableWrap = dbTableWrap;
+    if (state.dbListMode) {
+      if (tableWrap) tableWrap.classList.add("hidden");
+      if (dbList) dbList.classList.remove("hidden");
+      dbList.innerHTML = nodes.length
+        ? nodes.map(dbCardHtml).join("")
+        : `<div class="db-empty">ничего не найдено</div>`;
+      bindDbRows(dbList);
+    } else {
+      if (tableWrap) tableWrap.classList.remove("hidden");
+      if (dbList) dbList.classList.add("hidden");
+      dbRows.innerHTML = nodes.length
+        ? nodes.map(dbRowHtml).join("")
+        : `<tr><td colspan="7" class="db-empty">ничего не найдено</td></tr>`;
+      bindDbRows(dbRows);
+    }
+    if (dbCount) {
+      dbCount.textContent = `${nodes.length} из ${state.rawNodes.size}${
+        state.multiSelected.size ? ` · выбрано ${state.multiSelected.size}` : ""
+      }`;
+    }
+    renderDbSelection();
+  }
+
+  function renderDbSelection() {
+    if (!dbRows) return;
+    const containers = [dbRows, dbList].filter(Boolean);
+    for (const container of containers) {
+      container.querySelectorAll("[data-db-check]").forEach((checkbox) => {
+        const selected = state.multiSelected.has(checkbox.value);
+        checkbox.checked = selected;
+        checkbox.closest("[data-db-id]")?.classList.toggle("selected", selected);
+      });
+    }
+    const visible = [...dbRows.querySelectorAll("input[data-db-check]")];
+    if (dbCheckAll) {
+      const checked = visible.filter((checkbox) => checkbox.checked).length;
+      dbCheckAll.checked = visible.length > 0 && checked === visible.length;
+      dbCheckAll.indeterminate = checked > 0 && checked < visible.length;
+    }
+    if (dbGroup) {
+      dbGroup.disabled = state.multiSelected.size === 0;
+      dbGroup.textContent = state.multiSelected.size
+        ? `＋ Группа (${state.multiSelected.size})`
+        : "＋ Группа";
+    }
+    if (dbCount) {
+      const active = state.dbListMode ? dbList : dbRows;
+      const shown = active ? active.querySelectorAll("[data-db-id]").length : 0;
+      dbCount.textContent = `${shown} из ${state.rawNodes.size}${
+        state.multiSelected.size ? ` · выбрано ${state.multiSelected.size}` : ""
+      }`;
+    }
+  }
+
+  function setMode(mode) {
+    state.mode = mode === "db" ? "db" : "map";
+    const db = state.mode === "db";
+    if (dbView) dbView.classList.toggle("hidden", !db);
+    document.body.classList.toggle("db-mode", db);
+    if (modeMap) modeMap.classList.toggle("active", !db);
+    if (modeDb) modeDb.classList.toggle("active", db);
+    if (db) renderDbTable();
+  }
+
+  if (modeMap) modeMap.addEventListener("click", () => setMode("map"));
+  if (modeDb) modeDb.addEventListener("click", () => setMode("db"));
+  if (dbSearch) {
+    dbSearch.addEventListener("input", () => {
+      state.dbFilters.q = dbSearch.value;
+      renderDbTable();
+    });
+  }
+  if (dbKind) {
+    dbKind.addEventListener("change", () => {
+      state.dbFilters.kind = dbKind.value;
+      renderDbTable();
+    });
+  }
+  if (dbStatus) {
+    dbStatus.addEventListener("change", () => {
+      state.dbFilters.status = dbStatus.value;
+      renderDbTable();
+    });
+  }
+  if (dbSince) {
+    dbSince.addEventListener("change", () => {
+      state.dbFilters.since = dbSince.value;
+      renderDbTable();
+    });
+  }
+  if (dbUntil) {
+    dbUntil.addEventListener("change", () => {
+      state.dbFilters.until = dbUntil.value;
+      renderDbTable();
+    });
+  }
+  const dbReset = document.getElementById("db-reset");
+  if (dbReset) {
+    dbReset.addEventListener("click", () => {
+      state.dbFilters = { q: "", kind: "", status: "", since: "", until: "" };
+      if (dbSearch) dbSearch.value = "";
+      if (dbSince) dbSince.value = "";
+      if (dbUntil) dbUntil.value = "";
+      renderDbTable();
+    });
+  }
+  if (dbListToggle) {
+    dbListToggle.addEventListener("click", () => {
+      state.dbListMode = !state.dbListMode;
+      dbListToggle.textContent = state.dbListMode ? "Таблица" : "Список";
+      renderDbTable();
+    });
+  }
+  if (dbCheckAll) {
+    dbCheckAll.addEventListener("change", () => {
+      const visible = [...dbRows.querySelectorAll("input[data-db-check]")].map(
+        (checkbox) => checkbox.value
+      );
+      if (dbCheckAll.checked) visible.forEach((id) => state.multiSelected.add(id));
+      else visible.forEach((id) => state.multiSelected.delete(id));
+      applyMultiSelection();
+      renderDbTable();
+    });
+  }
+  if (dbGroup) {
+    dbGroup.addEventListener("click", () => {
+      if (!state.multiSelected.size) return;
+      openGroupModal([...state.multiSelected]);
+    });
+  }
+
   function renderStats() {
     const nodes = [...state.rawNodes.values()];
     const displayNodes = [...state.nodes.values()];
@@ -1721,6 +2180,9 @@
       query: state.query,
       ui: { ...state.ui },
       expandedKinds: [...state.expandedKinds],
+      mode: state.mode,
+      dbFilters: { ...state.dbFilters },
+      dbListMode: state.dbListMode,
     };
   }
 
@@ -1753,6 +2215,15 @@
     }
   }
 
+  function syncDbFilterInputs() {
+    if (dbSearch) dbSearch.value = state.dbFilters.q || "";
+    if (dbSince) dbSince.value = state.dbFilters.since || "";
+    if (dbUntil) dbUntil.value = state.dbFilters.until || "";
+    if (dbKind) dbKind.value = state.dbFilters.kind || "";
+    if (dbStatus) dbStatus.value = state.dbFilters.status || "";
+    if (dbListToggle) dbListToggle.textContent = state.dbListMode ? "Таблица" : "Список";
+  }
+
   function applyView(view) {
     if (!view || typeof view !== "object") return;
     const ui = view.ui || {};
@@ -1772,7 +2243,19 @@
     state.query = view.query || "";
     if (search) search.value = state.query;
 
-    if (view.camera && Number.isFinite(Number(view.camera.k))) {
+    state.dbFilters = {
+      q: "",
+      kind: "",
+      status: "",
+      since: "",
+      until: "",
+      ...(view.dbFilters || {}),
+    };
+    state.dbListMode = Boolean(view.dbListMode);
+    syncDbFilterInputs();
+
+    const hasCamera = view.camera && Number.isFinite(Number(view.camera.k));
+    if (hasCamera) {
       state.view.x = Number(view.camera.x) || 0;
       state.view.y = Number(view.camera.y) || 0;
       state.view.k = clamp(Number(view.camera.k), 0.12, 4);
@@ -1783,6 +2266,9 @@
     renderLegend();
     updateClusterButton();
     closeDetails();
+    setMode(view.mode || "map");
+    if (!hasCamera && state.mode === "map") fitView();
+    if (state.mode === "db") renderDbTable();
     state.alpha = 1;
   }
 

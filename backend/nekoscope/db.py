@@ -120,6 +120,50 @@ class GraphDB:
             )
             self._conn.execute("MATCH (e:Entity {id: $id}) DELETE e", {"id": entity_id})
 
+    def refresh_session_statuses(self, max_age_seconds: float = 3600.0) -> int:
+        """Demote stale `active` sessions that fell out of the collector window.
+
+        Collectors only upsert the latest N sessions per profile. A session that
+        was active yesterday stays in the graph with `active` unless something
+        explicitly ages it out. This pass makes status match the last activity.
+        """
+        from datetime import datetime, timezone
+
+        snapshot = self.snapshot()
+        now = datetime.now(timezone.utc)
+        updates: list[Node] = []
+        for node in snapshot["nodes"]:
+            if node["kind"] != "session" or node["status"] != "active":
+                continue
+            props = dict(node.get("props") or {})
+            raw = props.get("last_activity_at") or props.get("started_at")
+            if not raw:
+                continue
+            try:
+                parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            age = (now - parsed).total_seconds()
+            if age <= max_age_seconds:
+                continue
+            props["stale"] = True
+            props["stale_reason"] = f"нет активности {int(age // 60)} мин"
+            updates.append(
+                Node(
+                    id=node["id"],
+                    kind=node["kind"],
+                    name=node["name"],
+                    status="idle",
+                    summary=node.get("summary") or "",
+                    props=props,
+                )
+            )
+        if updates:
+            self.upsert_many(updates, [])
+        return len(updates)
+
     # -- reads ----------------------------------------------------------------
 
     def snapshot(self) -> dict[str, Any]:

@@ -34,6 +34,46 @@
     <main id="stage">
       <canvas id="canvas"></canvas>
 
+      <div class="view-mode" role="group" aria-label="Режим отображения">
+        <button id="mode-map" class="active">Карта</button>
+        <button id="mode-db">База</button>
+      </div>
+
+      <section id="db-view" class="db-view hidden">
+        <div class="db-toolbar">
+          <div class="db-filters">
+            <input id="db-search" type="search" placeholder="поиск по имени, id, summary…" autocomplete="off" spellcheck="false">
+            <select id="db-kind"><option value="">все типы</option></select>
+            <select id="db-status"><option value="">все статусы</option></select>
+            <label class="db-date">с <input id="db-since" type="date"></label>
+            <label class="db-date">по <input id="db-until" type="date"></label>
+            <button id="db-reset" class="ghost">Сбросить</button>
+          </div>
+          <div class="db-actions">
+            <span id="db-count" class="small"></span>
+            <button id="db-list-toggle" class="ghost">Список</button>
+            <button id="db-group" class="accent" disabled>＋ Группа</button>
+          </div>
+        </div>
+        <div class="db-table-wrap">
+          <table class="db-table" id="db-table">
+            <thead>
+              <tr>
+                <th class="db-check"><input id="db-check-all" type="checkbox" title="Выбрать всё видимое"></th>
+                <th>имя</th>
+                <th>тип</th>
+                <th>статус</th>
+                <th>профиль</th>
+                <th>активность</th>
+                <th>summary</th>
+              </tr>
+            </thead>
+            <tbody id="db-rows"></tbody>
+          </table>
+        </div>
+        <div id="db-list" class="db-list hidden"></div>
+      </section>
+
       <aside id="legend" class="panel-soft"></aside>
 
       <aside id="details" class="panel hidden">

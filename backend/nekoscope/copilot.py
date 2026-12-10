@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -22,8 +23,21 @@ SYSTEM_PROMPT = """Ты — Neko, локальный ассистент сист
 - отвечай по-русски, кратко и по делу;
 - опирайся только на данные из контекста, не выдумывай сущности;
 - если чего-то нет в контексте — так и скажи;
+- «Сейчас: …» и все даты в контексте — в локальном времени; если спрашивают «сегодня», сравнивай дату последней активности с этой датой;
 - предлагай конкретные шаги диагностики (какие юниты/порты/сессии проверить);
 - у тебя нет прав менять систему на этом этапе: только анализ и рекомендации."""
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone()
 
 
 def summarize_graph(snapshot: dict[str, Any]) -> str:
@@ -34,7 +48,9 @@ def summarize_graph(snapshot: dict[str, Any]) -> str:
     for node in nodes:
         by_kind.setdefault(node.get("kind", "?"), []).append(node)
 
+    now = datetime.now().astimezone()
     lines: list[str] = [
+        f"Сейчас: {now.strftime('%Y-%m-%d %H:%M %Z')}.",
         f"Узлов: {len(nodes)}, связей: {len(edges)}.",
         "Состав: " + ", ".join(f"{kind}={len(items)}" for kind, items in sorted(by_kind.items())),
     ]
@@ -64,15 +80,47 @@ def summarize_graph(snapshot: dict[str, Any]) -> str:
             lines.append(f"- {node['name']}: {node.get('summary', '')}")
 
     sessions = by_kind.get("session", [])
-    active = [n for n in sessions if n.get("status") == "active"]
-    if active:
-        lines.append("Активные сессии:")
-        for node in active[:10]:
+    if sessions:
+        def session_dt(node: dict) -> datetime | None:
             props = node.get("props", {})
+            return _parse_dt(props.get("last_activity_at") or props.get("started_at"))
+
+        ordered = sorted(
+            sessions,
+            key=lambda node: session_dt(node) or datetime.min.replace(tzinfo=timezone.utc),
+            reverse=True,
+        )
+        active = [node for node in ordered if node.get("status") == "active"]
+        lines.append(
+            f"Сессии (всего {len(sessions)}, активных сейчас {len(active)}; "
+            "время локальное, последняя активность):"
+        )
+        for node in ordered[:30]:
+            props = node.get("props", {})
+            last = _parse_dt(props.get("last_activity_at"))
+            started = _parse_dt(props.get("started_at"))
             lines.append(
-                f"- [{props.get('profile')}] {node['name']} · {props.get('model')} · "
-                f"{props.get('messages')} сообщений, {props.get('tokens_in')}/{props.get('tokens_out')} токенов"
+                f"- [{props.get('profile')}] {node.get('name')}: "
+                f"статус={node.get('status')}, "
+                f"начало={started.strftime('%Y-%m-%d %H:%M') if started else '—'}, "
+                f"последняя_активность={last.strftime('%Y-%m-%d %H:%M') if last else '—'}, "
+                f"сообщений={props.get('messages')}"
             )
+        today = now.date()
+        today_sessions = [
+            node
+            for node in ordered
+            if (dt := session_dt(node)) is not None and dt.date() == today
+        ]
+        if today_sessions:
+            lines.append(f"Сессии с активностью сегодня ({today.isoformat()}):")
+            for node in today_sessions[:20]:
+                props = node.get("props", {})
+                last = _parse_dt(props.get("last_activity_at"))
+                lines.append(
+                    f"- {node.get('name')}: статус={node.get('status')}, "
+                    f"в {last.strftime('%H:%M') if last else '—'}, профиль={props.get('profile')}"
+                )
 
     errors = snapshot.get("errors") or []
     if errors:
