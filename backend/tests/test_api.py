@@ -10,6 +10,7 @@ def make_client(tmp_path):
         db_path=tmp_path / "graph.kuzu",
         enable_collectors=False,
         settings_path=tmp_path / "config.toml",
+        views_dir=tmp_path / "views",
     )
     return TestClient(app)
 
@@ -57,3 +58,25 @@ def test_settings_rejects_duplicate_endpoints(tmp_path):
         values["ai"]["endpoints"].append(dict(values["ai"]["endpoints"][0]))
         response = client.put("/api/settings", json=values)
         assert response.status_code == 422
+
+
+def test_views_roundtrip(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.get("/api/views").json()["views"] == []
+
+        saved = client.put(
+            "/api/views",
+            json={"name": "Health", "view": {"camera": {"k": 1.2}, "hiddenKinds": ["note"]}},
+        )
+        assert saved.status_code == 200
+        record = saved.json()
+        assert record["id"] == "health"
+        assert record["view"]["camera"]["k"] == 1.2
+
+        listed = client.get("/api/views").json()["views"]
+        assert len(listed) == 1
+
+        deleted = client.delete(f"/api/views/{record['id']}")
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] is True
+        assert client.get("/api/views").json()["views"] == []

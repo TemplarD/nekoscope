@@ -45,6 +45,11 @@
   const statusBar = document.getElementById("status");
   const statusText = document.getElementById("status-text");
   const clusterButton = document.getElementById("btn-clusters");
+  const viewSelect = document.getElementById("view-select");
+  const viewSave = document.getElementById("view-save");
+  const palette = document.getElementById("palette");
+  const paletteInput = document.getElementById("palette-input");
+  const paletteList = document.getElementById("palette-list");
 
   const state = {
     rawNodes: new Map(),
@@ -61,7 +66,11 @@
       clusterKinds: ["session", "model"],
       clusterMin: 8,
       labels: "auto",
+      semanticZoom: true,
+      sizeBy: "degree",
     },
+    semanticMode: "auto",
+    views: [],
     selected: null,
     hover: null,
     query: "",
@@ -130,7 +139,15 @@
     if (node.isCluster) {
       return 15 + Math.log2(Math.max(2, node.count)) * 6 + Math.min(6, (node.deg || 0) * 0.6);
     }
+    if (state.ui.sizeBy !== "degree" && Number.isFinite(node.metricNorm)) {
+      return 7 + 13 * clamp(node.metricNorm, 0, 1);
+    }
     return 7 + Math.min(6, (node.deg || 0) * 0.9);
+  }
+
+  function labelsVisible(isHover, isSelected) {
+    if (state.ui.labels === "off") return false;
+    return state.ui.labels === "always" || state.view.k > 0.55 || isHover || isSelected;
   }
 
   function localPoint(ev) {
@@ -160,10 +177,13 @@
 
     const memberToCluster = new Map();
     const activeClusters = [];
+    const semanticCollapse = state.ui.semanticZoom && state.semanticMode === "collapse";
+    const semanticExpand = state.ui.semanticZoom && state.semanticMode === "expand";
 
     if (state.ui.clusters) {
       for (const kind of state.ui.clusterKinds) {
-        if (state.expandedKinds.has(kind)) continue;
+        if (semanticExpand) continue;
+        if (!semanticCollapse && state.expandedKinds.has(kind)) continue;
         const count = counts.get(kind) || 0;
         if (count < (state.ui.clusterMin || 8)) continue;
         const members = [...state.rawNodes.values()].filter((node) => node.kind === kind);
@@ -230,6 +250,50 @@
       edge.a.deg += 1;
       edge.b.deg += 1;
     }
+    computeMetrics();
+  }
+
+  function computeMetrics() {
+    const metric = state.ui.sizeBy || "degree";
+    const nodes = [...state.nodes.values()].filter((node) => !node.isCluster);
+    if (metric === "degree") {
+      for (const node of nodes) node.metricNorm = null;
+      return;
+    }
+    const read = (node) => {
+      const props = node.props || {};
+      if (metric === "messages") return Number(props.messages || 0);
+      if (metric === "tokens") return Number(props.tokens_in || 0) + Number(props.tokens_out || 0);
+      return Number(props[metric] || 0);
+    };
+    const values = nodes.map(read);
+    const positive = values.filter((value) => value > 0);
+    const min = positive.length ? Math.min(...positive) : 0;
+    const max = positive.length ? Math.max(...positive) : 0;
+    const logMin = Math.log1p(min);
+    const span = Math.log1p(max) - logMin;
+    nodes.forEach((node, index) => {
+      const value = values[index];
+      node.metricValue = value;
+      node.metricNorm = span > 0 && value > 0 ? (Math.log1p(value) - logMin) / span : 0;
+    });
+  }
+
+  function semanticModeForZoom(zoom) {
+    if (!state.ui.semanticZoom) return "auto";
+    if (zoom < 0.45) return "collapse";
+    if (zoom > 1.25) return "expand";
+    return "auto";
+  }
+
+  function updateSemanticZoom() {
+    const mode = semanticModeForZoom(state.view.k);
+    if (mode === state.semanticMode) return;
+    state.semanticMode = mode;
+    rebuildDisplay();
+    renderStats();
+    state.alpha = 1;
+    if (state.selected && !state.nodes.has(state.selected)) closeDetails();
   }
 
   // ---------- data ----------
@@ -519,7 +583,7 @@
       ctx.fillStyle = dot;
       ctx.fill();
 
-      if (state.view.k > 0.55 || isHover || isSelected) {
+      if (labelsVisible(isHover, isSelected)) {
         ctx.font = `${isSelected ? "600 " : ""}11px ui-sans-serif, system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.fillStyle = isSelected ? "#f2f6fc" : "rgba(224,232,244,0.82)";
@@ -576,7 +640,7 @@
       ctx.fillText(String(node.count), p.x, p.y + 4);
     }
 
-    if (state.view.k > 0.35 || isSelected || isHover) {
+    if (labelsVisible(isHover, isSelected)) {
       ctx.font = `${isSelected ? "600 " : ""}11px ui-sans-serif, system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.fillStyle = isSelected ? "#f2f6fc" : "rgba(224,232,244,0.82)";
@@ -708,6 +772,7 @@
       const after = screenToWorld(x, y);
       state.view.x += before.x - after.x;
       state.view.y += before.y - after.y;
+      updateSemanticZoom();
     },
     { passive: false }
   );
@@ -1004,6 +1069,7 @@
     );
     state.view.x = (minX + maxX) / 2;
     state.view.y = (minY + maxY) / 2;
+    updateSemanticZoom();
   }
 
   document.getElementById("btn-fit").addEventListener("click", fitView);
@@ -1120,7 +1186,14 @@
   document.addEventListener("keydown", (ev) => {
     const tag = (ev.target.tagName || "").toLowerCase();
     const typing = tag === "input" || tag === "textarea" || ev.target.isContentEditable;
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+      ev.preventDefault();
+      if (palette && !palette.classList.contains("hidden")) closePalette();
+      else openPalette();
+      return;
+    }
     if (ev.key === "Escape") {
+      closePalette();
       closeDetails();
       closeAsk();
       if (typing) ev.target.blur();
@@ -1137,6 +1210,257 @@
     }
   });
 
+  // ---------- saved views ----------
+  async function refreshViews(selectedId = "") {
+    try {
+      const response = await fetch("/api/views", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json();
+      state.views = data.views || [];
+      populateViewSelect(selectedId);
+    } catch (err) {
+      /* views are optional */
+    }
+  }
+
+  function populateViewSelect(selectedId = "") {
+    if (!viewSelect) return;
+    viewSelect.innerHTML =
+      `<option value="">виды…</option>` +
+      state.views
+        .map(
+          (view) =>
+            `<option value="${escapeHtml(view.id)}">${escapeHtml(view.name)}</option>`
+        )
+        .join("");
+    if (selectedId) viewSelect.value = selectedId;
+  }
+
+  function getCurrentView() {
+    return {
+      camera: { ...state.view },
+      hiddenKinds: [...state.hiddenKinds],
+      query: state.query,
+      ui: { ...state.ui },
+      expandedKinds: [...state.expandedKinds],
+    };
+  }
+
+  async function saveView(name) {
+    const response = await fetch("/api/views", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, view: getCurrentView() }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const record = await response.json();
+    await refreshViews(record.id);
+    return record;
+  }
+
+  async function saveViewPrompt() {
+    const name = window.prompt("Название вида", new Date().toLocaleString("ru-RU"));
+    if (!name || !name.trim()) return;
+    try {
+      await saveView(name.trim());
+      if (viewSave) {
+        const previous = viewSave.textContent;
+        viewSave.textContent = "✓";
+        setTimeout(() => {
+          viewSave.textContent = previous;
+        }, 1500);
+      }
+    } catch (err) {
+      console.warn("view save failed", err);
+    }
+  }
+
+  function applyView(view) {
+    if (!view || typeof view !== "object") return;
+    const ui = view.ui || {};
+    if (typeof ui.clusters === "boolean") state.ui.clusters = ui.clusters;
+    const kinds = ui.clusterKinds || ui.cluster_kinds;
+    if (Array.isArray(kinds)) state.ui.clusterKinds = kinds.slice();
+    const minCount = ui.clusterMin ?? ui.cluster_min_count;
+    if (Number.isFinite(Number(minCount))) state.ui.clusterMin = Math.max(2, Number(minCount));
+    if (ui.labels) state.ui.labels = ui.labels;
+    if (typeof ui.semanticZoom === "boolean") state.ui.semanticZoom = ui.semanticZoom;
+    else if (typeof ui.semantic_zoom === "boolean") state.ui.semanticZoom = ui.semantic_zoom;
+    if (ui.sizeBy) state.ui.sizeBy = ui.sizeBy;
+    else if (ui.size_by) state.ui.sizeBy = ui.size_by;
+
+    state.expandedKinds = new Set(view.expandedKinds || []);
+    state.hiddenKinds = new Set(view.hiddenKinds || []);
+    state.query = view.query || "";
+    if (search) search.value = state.query;
+
+    if (view.camera && Number.isFinite(Number(view.camera.k))) {
+      state.view.x = Number(view.camera.x) || 0;
+      state.view.y = Number(view.camera.y) || 0;
+      state.view.k = clamp(Number(view.camera.k), 0.12, 4);
+    }
+    state.semanticMode = semanticModeForZoom(state.view.k);
+    rebuildDisplay();
+    renderStats();
+    renderLegend();
+    updateClusterButton();
+    closeDetails();
+    state.alpha = 1;
+  }
+
+  function applyViewById(id) {
+    const record = state.views.find((view) => view.id === id);
+    if (record) applyView(record.view);
+  }
+
+  if (viewSelect) {
+    viewSelect.addEventListener("change", () => {
+      if (viewSelect.value) applyViewById(viewSelect.value);
+    });
+  }
+  if (viewSave) viewSave.addEventListener("click", saveViewPrompt);
+
+  // ---------- command palette ----------
+  let paletteItems = [];
+  let paletteIndex = 0;
+
+  function paletteCommands() {
+    return [
+      { label: "Вписать граф", hint: "F", action: fitView },
+      { label: "Кластеры вкл/выкл", hint: "G", action: toggleClusters },
+      { label: "Настройки", hint: "⚙", action: () => document.getElementById("btn-settings")?.click() },
+      { label: "Сохранить текущий вид", hint: "💾", action: saveViewPrompt },
+      { label: "Обновить граф", hint: "↻", action: fetchGraph },
+      { label: "Спросить Neko", hint: "✦", action: () => document.getElementById("btn-ask")?.click() },
+    ];
+  }
+
+  function buildPaletteItems(query) {
+    const q = query.trim().toLowerCase();
+    const items = [];
+    for (const command of paletteCommands()) {
+      items.push({ type: "command", label: command.label, hint: command.hint, action: command.action });
+    }
+    for (const record of state.views) {
+      items.push({ type: "view", label: record.name, hint: "вид", view: record.view });
+    }
+    for (const node of state.nodes.values()) {
+      if (!node.isCluster) continue;
+      items.push({
+        type: "cluster",
+        label: node.name,
+        hint: `${node.count} узлов`,
+        id: node.id,
+        kind: node.kind,
+      });
+    }
+    for (const node of state.rawNodes.values()) {
+      const inCluster = state.memberToCluster.has(node.id);
+      items.push({
+        type: "node",
+        label: node.name,
+        hint: `${kindLabel(node.kind)}${inCluster ? " · в кластере" : ""}`,
+        id: node.id,
+        kind: node.kind,
+      });
+    }
+    return items
+      .filter((item) => !q || `${item.label} ${item.hint}`.toLowerCase().includes(q))
+      .slice(0, 30);
+  }
+
+  function renderPalette(query, keepIndex = false) {
+    if (!paletteList) return;
+    paletteItems = buildPaletteItems(query);
+    if (!keepIndex) paletteIndex = 0;
+    paletteIndex = Math.min(paletteIndex, Math.max(0, paletteItems.length - 1));
+    if (!paletteItems.length) {
+      paletteList.innerHTML = `<div class="palette-empty">ничего не найдено</div>`;
+      return;
+    }
+    paletteList.innerHTML = paletteItems
+      .map(
+        (item, index) =>
+          `<div class="palette-item${index === paletteIndex ? " active" : ""}" data-index="${index}">
+            <span class="pi-dot" style="color:${item.kind ? kindColor(item.kind) : "#7ee7ff"}">●</span>
+            <span class="pi-label">${escapeHtml(item.label)}</span>
+            <span class="pi-hint">${escapeHtml(item.hint || "")}</span>
+          </div>`
+      )
+      .join("");
+  }
+
+  function openPalette() {
+    if (!palette || !paletteInput) return;
+    palette.classList.remove("hidden");
+    paletteInput.value = "";
+    paletteInput.focus();
+    renderPalette("");
+  }
+
+  function closePalette() {
+    if (palette) palette.classList.add("hidden");
+  }
+
+  function activatePaletteItem(item) {
+    if (!item) return;
+    closePalette();
+    if (item.type === "command") {
+      item.action();
+      return;
+    }
+    if (item.type === "view") {
+      applyView(item.view);
+      return;
+    }
+    if (item.type === "cluster") {
+      selectNode(item.id);
+      focusNode(item.id);
+      return;
+    }
+    if (item.type === "node") {
+      const raw = state.rawNodes.get(item.id);
+      if (raw && state.memberToCluster.has(item.id)) expandKind(raw.kind);
+      if (state.nodes.has(item.id)) {
+        selectNode(item.id);
+        focusNode(item.id);
+      }
+    }
+  }
+
+  if (paletteList) {
+    paletteList.addEventListener("click", (ev) => {
+      const row = ev.target.closest("[data-index]");
+      if (row) activatePaletteItem(paletteItems[Number(row.dataset.index)]);
+    });
+  }
+  if (palette) {
+    palette.addEventListener("click", (ev) => {
+      if (ev.target === palette) closePalette();
+    });
+  }
+  if (paletteInput) {
+    paletteInput.addEventListener("input", () => renderPalette(paletteInput.value));
+    paletteInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (!paletteItems.length) return;
+        paletteIndex = (paletteIndex + 1) % paletteItems.length;
+        renderPalette(paletteInput.value, true);
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (!paletteItems.length) return;
+        paletteIndex = (paletteIndex - 1 + paletteItems.length) % paletteItems.length;
+        renderPalette(paletteInput.value, true);
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        activatePaletteItem(paletteItems[paletteIndex]);
+      } else if (ev.key === "Escape") {
+        closePalette();
+      }
+    });
+  }
+
   // ---------- settings hooks ----------
   function applyUiSettings(ui) {
     if (!ui || typeof ui !== "object") return;
@@ -1146,7 +1470,10 @@
       state.ui.clusterMin = Math.max(2, Number(ui.cluster_min_count));
     }
     if (ui.labels) state.ui.labels = ui.labels;
+    if (typeof ui.semantic_zoom === "boolean") state.ui.semanticZoom = ui.semantic_zoom;
+    if (ui.size_by) state.ui.sizeBy = ui.size_by;
     if (!state.ui.clusters) state.expandedKinds.clear();
+    state.semanticMode = semanticModeForZoom(state.view.k);
     rebuildDisplay();
     renderStats();
     renderLegend();
@@ -1155,7 +1482,16 @@
     if (state.selected && !state.nodes.has(state.selected)) closeDetails();
   }
 
-  window.NekoScope = { applyUiSettings, fetchGraph, toggleClusters };
+  window.NekoScope = {
+    applyUiSettings,
+    fetchGraph,
+    toggleClusters,
+    openPalette,
+    getCurrentView,
+    saveView,
+    refreshViews,
+    applyViewById,
+  };
 
   // ---------- boot ----------
   const observer = new ResizeObserver(() => {
@@ -1169,6 +1505,7 @@
   renderLoop();
   updateClusterButton();
   fetchGraph();
+  refreshViews();
   fetch("/api/settings")
     .then((response) => (response.ok ? response.json() : null))
     .then((data) => {

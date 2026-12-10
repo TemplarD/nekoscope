@@ -20,6 +20,10 @@
       <div id="stats" class="stats"></div>
       <div class="tools">
         <input id="search" type="search" placeholder="поиск узлов…  ( / )" autocomplete="off" spellcheck="false">
+        <select id="view-select" class="ghost-select" title="Сохранённые виды">
+          <option value="">виды…</option>
+        </select>
+        <button id="view-save" class="ghost" title="Сохранить текущий вид">💾</button>
         <button id="btn-fit" class="ghost" title="Вписать граф в экран (F)">⤢</button>
         <button id="btn-clusters" class="ghost" title="Кластеры (G)">◧</button>
         <button id="btn-settings" class="ghost" title="Настройки">⚙</button>
@@ -61,6 +65,15 @@
       </section>
 
       <div id="tooltip" class="tooltip hidden"></div>
+
+      <div id="palette" class="palette hidden">
+        <div class="palette-box">
+          <input id="palette-input" type="text" placeholder="Узел, вид или команда…" autocomplete="off" spellcheck="false">
+          <div id="palette-list" class="palette-list"></div>
+          <div class="palette-hint">↑↓ — выбор · Enter — открыть · Esc — закрыть</div>
+        </div>
+      </div>
+
       <div id="hint">перетаскивай узлы · колесо — зум · клик — детали</div>
       <div id="status" class="statusbar"><span class="dot"></span><span id="status-text">подключение…</span></div>
     </main>

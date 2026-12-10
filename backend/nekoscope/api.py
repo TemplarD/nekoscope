@@ -29,6 +29,7 @@ from .settings import (
     summarize_validation,
     test_endpoint,
 )
+from .views import ViewStore
 
 
 class AskPayload(BaseModel):
@@ -42,11 +43,17 @@ class TestPayload(BaseModel):
     endpoints: list[dict[str, Any]] | None = None
 
 
+class ViewPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    view: dict[str, Any]
+
+
 def create_app(
     db_path: str | Path | None = None,
     enable_collectors: bool = True,
     settings_path: str | Path | None = None,
     settings_store: SettingsStore | None = None,
+    views_dir: str | Path | None = None,
 ) -> FastAPI:
     if settings_store is not None:
         store = set_store(settings_store)
@@ -55,6 +62,7 @@ def create_app(
     else:
         store = get_store()
     db = GraphDB(db_path or config.DB_PATH)
+    views = ViewStore(views_dir or (config.DATA_DIR / "views"))
     bus = LiveBus()
     runtime: dict[str, Any] = {"last_refresh": 0.0, "errors": [], "refresh_ms": 0}
 
@@ -203,6 +211,21 @@ def create_app(
     @app.post("/api/settings/reload")
     def api_settings_reload() -> dict[str, Any]:
         return store.describe()
+
+    @app.get("/api/views")
+    def api_views() -> dict[str, Any]:
+        return {"views": views.list()}
+
+    @app.put("/api/views")
+    def api_views_save(payload: ViewPayload) -> dict[str, Any]:
+        try:
+            return views.save(payload.name, payload.view)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.delete("/api/views/{view_id}")
+    def api_views_delete(view_id: str) -> dict[str, Any]:
+        return {"deleted": views.delete(view_id)}
 
     @app.get("/api/entity/{entity_id}")
     def entity(entity_id: str) -> dict[str, Any]:

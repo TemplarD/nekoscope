@@ -77,6 +77,15 @@
       .join("");
   }
 
+  function labeledOptions(pairs, selected) {
+    return pairs
+      .map(
+        ([value, label]) =>
+          `<option value="${esc(value)}"${value === selected ? " selected" : ""}>${esc(label)}</option>`
+      )
+      .join("");
+  }
+
   function numField(label, path, value, step = "1", min = "", max = "") {
     return `<label class="field">
       <span>${esc(label)} ${badge(path)}</span>
@@ -202,6 +211,21 @@
         <label class="field"><span>Подписи ${badge("ui.labels")}</span>
           <select data-path="ui.labels">${options(["auto", "always", "off"], values.ui.labels)}</select>
         </label>
+        <label class="field checkbox-field">
+          <input type="checkbox" data-path="ui.semantic_zoom" ${values.ui.semantic_zoom ? "checked" : ""}>
+          <span>Semantic zoom: далеко — кластеры, близко — узлы</span>
+        </label>
+        <label class="field"><span>Размер узлов ${badge("ui.size_by")}</span>
+          <select data-path="ui.size_by">${labeledOptions(
+            [
+              ["degree", "степень (связи)"],
+              ["rss_mb", "RSS, МБ"],
+              ["messages", "сообщения"],
+              ["tokens", "токены"],
+            ],
+            values.ui.size_by
+          )}</select>
+        </label>
         <h3 class="settings-section">Типы для кластеризации</h3>
         <div class="kind-grid">
           ${CLUSTERABLE.map(
@@ -209,7 +233,11 @@
               `<label class="kind-item"><input type="checkbox" data-kind-toggle="${kind}" ${kinds.has(kind) ? "checked" : ""}><span>${esc(kind)}</span></label>`
           ).join("")}
         </div>
+        <h3 class="settings-section">Сохранённые виды</h3>
+        <div id="saved-views" class="saved-views small">загрузка…</div>
+        <button id="save-current-view" class="ghost" style="margin-top:8px">Сохранить текущий вид</button>
       `;
+      renderSavedViews();
     } else {
       const pretty = JSON.stringify(
         {
@@ -224,13 +252,17 @@
       );
       body.innerHTML = `
         <div class="settings-note">Эффективный конфиг: env > файл > defaults. Значения из env не записываются в файл.</div>
-        <pre class="config-pre">${esc(pretty)}</pre>
-        <div class="endpoint-actions">
+        <div class="endpoint-actions" style="margin-bottom:10px">
           <button id="validate-config" class="ghost">Валидировать</button>
+          <button id="export-config" class="ghost">Экспорт JSON</button>
+          <label class="ghost import-label">Импорт<input type="file" id="import-config" accept="application/json" hidden></label>
           <span id="validate-result" class="test-result"></span>
         </div>
+        <div id="config-diff" class="settings-note"></div>
+        <pre class="config-pre">${esc(pretty)}</pre>
         <div class="settings-note">Файл: ${esc(data ? data.path : "")}</div>
       `;
+      renderConfigDiff();
     }
   }
 
@@ -297,6 +329,145 @@
       toast("Перечитано из файла");
     } catch (error) {
       toast("Не удалось перечитать: " + error, true);
+    }
+  }
+
+  async function renderSavedViews() {
+    const container = body.querySelector("#saved-views");
+    if (!container) return;
+    try {
+      const response = await fetch("/api/views", { cache: "no-store" });
+      if (!response.ok) throw new Error(response.status);
+      const payload = await response.json();
+      const views = payload.views || [];
+      container.innerHTML = views.length
+        ? views
+            .map(
+              (view) => `<div class="saved-view">
+                <span class="sv-name">${esc(view.name)}</span>
+                <span class="sv-actions">
+                  <button data-view-apply="${esc(view.id)}">Открыть</button>
+                  <button data-view-delete="${esc(view.id)}">×</button>
+                </span>
+              </div>`
+            )
+            .join("")
+        : "пока нет сохранённых видов";
+    } catch (error) {
+      container.textContent = "не удалось загрузить виды";
+    }
+  }
+
+  async function saveCurrentView() {
+    const name = window.prompt("Название вида", new Date().toLocaleString("ru-RU"));
+    if (!name || !name.trim()) return;
+    if (!window.NekoScope || !window.NekoScope.saveView) {
+      toast("UI графа ещё не готов", true);
+      return;
+    }
+    try {
+      await window.NekoScope.saveView(name.trim());
+      await renderSavedViews();
+      toast("Вид сохранён");
+    } catch (error) {
+      toast("Не удалось сохранить вид: " + error, true);
+    }
+  }
+
+  async function deleteView(id) {
+    try {
+      const response = await fetch("/api/views/" + encodeURIComponent(id), { method: "DELETE" });
+      if (!response.ok) throw new Error(response.status);
+      if (window.NekoScope && window.NekoScope.refreshViews) await window.NekoScope.refreshViews();
+      await renderSavedViews();
+      toast("Вид удалён");
+    } catch (error) {
+      toast("Не удалось удалить вид: " + error, true);
+    }
+  }
+
+  function flatten(value, prefix = "", output = {}) {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const [key, item] of Object.entries(value)) {
+        flatten(item, prefix ? `${prefix}.${key}` : key, output);
+      }
+    } else {
+      output[prefix] = value;
+    }
+    return output;
+  }
+
+  function deepMerge(destination, source) {
+    for (const [key, value] of Object.entries(source)) {
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        if (!destination[key] || typeof destination[key] !== "object") destination[key] = {};
+        deepMerge(destination[key], value);
+      } else {
+        destination[key] = value;
+      }
+    }
+  }
+
+  function renderConfigDiff() {
+    const element = body.querySelector("#config-diff");
+    if (!element || !data) return;
+    const current = flatten(values);
+    const saved = flatten(data.values || {});
+    const keys = new Set([...Object.keys(current), ...Object.keys(saved)]);
+    const changed = [...keys].filter(
+      (key) => JSON.stringify(current[key]) !== JSON.stringify(saved[key])
+    );
+    const restart = changed.filter((key) => key === "server.host" || key === "server.port");
+    if (!changed.length) {
+      element.textContent = "Изменений нет — значения совпадают с сохранёнными.";
+      return;
+    }
+    element.innerHTML =
+      `<b>Изменено: ${changed.length}</b><br>${changed
+        .slice(0, 14)
+        .map((key) => esc(key))
+        .join(", ")}${changed.length > 14 ? "…" : ""}` +
+      (restart.length
+        ? `<br><span style="color:var(--warn)">Нужен рестарт: ${restart.map((key) => esc(key)).join(", ")}</span>`
+        : "");
+  }
+
+  function exportConfig() {
+    const blob = new Blob([JSON.stringify(values, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "nekoscope-config.json";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("Конфиг экспортирован");
+  }
+
+  async function importConfig(file) {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object") throw new Error("ожидался JSON-объект");
+      const response = await fetch(API + "/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      const result = await response.json();
+      if (!result.ok) {
+        throw new Error(
+          (result.errors || [])
+            .map((item) => `${(item.loc || []).join(".")}: ${item.msg}`)
+            .join("; ")
+        );
+      }
+      const merged = JSON.parse(JSON.stringify(values));
+      deepMerge(merged, parsed);
+      values = merged;
+      render();
+      toast("Импортировано — проверьте и сохраните");
+    } catch (error) {
+      toast("Импорт не удался: " + error, true);
     }
   }
 
@@ -424,6 +595,9 @@
     if (element.dataset.path === "ui.clusters") {
       values.ui.clusters = element.checked;
     }
+    if (element.id === "import-config" && element.files && element.files[0]) {
+      importConfig(element.files[0]);
+    }
   });
 
   body.addEventListener("click", (ev) => {
@@ -436,6 +610,27 @@
     if (removeButton) {
       values.ai.endpoints.splice(Number(removeButton.dataset.remove), 1);
       render();
+      return;
+    }
+    const applyViewButton = ev.target.closest("[data-view-apply]");
+    if (applyViewButton) {
+      if (window.NekoScope && window.NekoScope.applyViewById) {
+        window.NekoScope.applyViewById(applyViewButton.dataset.viewApply);
+        toast("Вид применён");
+      }
+      return;
+    }
+    const deleteViewButton = ev.target.closest("[data-view-delete]");
+    if (deleteViewButton) {
+      deleteView(deleteViewButton.dataset.viewDelete);
+      return;
+    }
+    if (ev.target.closest("#save-current-view")) {
+      saveCurrentView();
+      return;
+    }
+    if (ev.target.closest("#export-config")) {
+      exportConfig();
       return;
     }
     if (ev.target.closest("#ep-add")) {

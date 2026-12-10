@@ -13,7 +13,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import tomli_w
@@ -96,6 +96,8 @@ class UISettings(BaseModel):
     cluster_kinds: list[str] = Field(default_factory=lambda: ["session", "model"])
     cluster_min_count: int = Field(default=8, ge=2, le=100)
     labels: str = "auto"
+    semantic_zoom: bool = True
+    size_by: Literal["degree", "rss_mb", "messages", "tokens"] = "degree"
 
 
 class VaultSettings(BaseModel):
