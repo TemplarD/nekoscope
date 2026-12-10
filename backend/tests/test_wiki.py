@@ -45,3 +45,35 @@ def test_user_notes_survive_read_and_auto_refresh(tmp_path):
     assert "2026-12-10: держим q8_0." in refreshed["content"]
     assert "serves" in refreshed["content"]
     assert refreshed["content"].count(AUTO_START) == 1
+
+
+def test_auto_block_links_are_wiki_links_and_backlinks_resolve(tmp_path):
+    store = WikiStore(tmp_path / "vault")
+    node_a = {"id": "svc:a", "kind": "service", "name": "A", "status": "up", "props": {}}
+    node_b = {"id": "svc:b", "kind": "service", "name": "B", "status": "up", "props": {}}
+    store.read_page(
+        "svc:b",
+        node_b,
+        {"out": [], "in": [{"id": "svc:a", "kind": "service", "name": "A", "status": "up", "edge": "uses"}]},
+    )
+
+    page_a = store.read_page("svc:a", node_a, {"out": [{"id": "svc:b", "kind": "service", "name": "B", "status": "up", "edge": "uses"}], "in": []})
+    assert "[[node:svc:b|B]]" in page_a["content"]
+
+    backlinks = store.backlinks("svc:a")
+    assert backlinks and backlinks[0]["entity_id"] == "svc:b"
+    assert "uses" in backlinks[0]["snippet"]
+
+
+def test_group_page_lives_in_groups_dir(tmp_path):
+    store = WikiStore(tmp_path / "vault")
+    group = {
+        "id": "group:night-shift",
+        "kind": "group",
+        "name": "night shift",
+        "status": "active",
+        "summary": "2 участника",
+        "props": {"tags": ["prod"]},
+    }
+    page = store.read_page("group:night-shift", group, {"out": [], "in": []})
+    assert page["relative_path"] == "groups/night-shift.md"

@@ -17,6 +17,7 @@ from typing import Any
 AUTO_START = "<!-- nekoscope:auto:start -->"
 AUTO_END = "<!-- nekoscope:auto:end -->"
 MAX_PAGE_BYTES = 500_000
+LINK_RE = re.compile(r"\[\[([^\]\|]+)(?:\|[^\]]*)?\]\]")
 
 
 def slugify(value: str) -> str:
@@ -40,7 +41,18 @@ class WikiStore:
         self.root = Path(vault_path).expanduser()
 
     def entity_path(self, entity_id: str, kind: str) -> Path:
+        if kind == "group":
+            short = entity_id.split(":", 1)[1] if ":" in entity_id else entity_id
+            return self.root / "groups" / f"{slugify(short)}.md"
         return self.root / "nodes" / slugify(kind) / f"{slugify(entity_id)}.md"
+
+    @staticmethod
+    def _wiki_link(item: dict[str, Any]) -> str:
+        target = str(item.get("id", ""))
+        label = str(item.get("name") or target).replace("|", " ").replace("]", "")
+        if target.startswith("group:"):
+            return f"[[{target}|{label}]]"
+        return f"[[node:{target}|{label}]]"
 
     def auto_block(self, node: dict[str, Any], neighbors: dict[str, Any]) -> str:
         lines: list[str] = [
@@ -69,11 +81,11 @@ class WikiStore:
             lines.append("- связей нет")
         for item in outgoing:
             lines.append(
-                f"- `{item.get('edge', '')}` → `{item.get('id', '')}` — {item.get('name', '')}"
+                f"- `{item.get('edge', '')}` → {self._wiki_link(item)}"
             )
         for item in incoming:
             lines.append(
-                f"- ← `{item.get('edge', '')}` — `{item.get('id', '')}` — {item.get('name', '')}"
+                f"- ← `{item.get('edge', '')}` — {self._wiki_link(item)}"
             )
 
         return AUTO_START + "\n" + "\n".join(lines) + "\n" + AUTO_END
@@ -161,3 +173,57 @@ class WikiStore:
                 }
             )
         return pages
+
+    @staticmethod
+    def _page_meta(text: str) -> tuple[str, str]:
+        entity = ""
+        title = ""
+        match = re.search(r"^nekoscope_id:\s*\"?(.+?)\"?\s*$", text, re.MULTILINE)
+        if match:
+            entity = match.group(1).strip().strip('"')
+        match = re.search(r"^name:\s*\"?(.+?)\"?\s*$", text, re.MULTILINE)
+        if match:
+            title = match.group(1).strip().strip('"')
+        if not title:
+            match = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
+            if match:
+                title = match.group(1).strip()
+        return entity, title
+
+    def backlinks(self, entity_id: str, exclude: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        """Find pages that contain a wiki-link to this entity."""
+        if not self.root.is_dir():
+            return []
+        wanted = {entity_id, f"node:{entity_id}"}
+        if entity_id.startswith("group:"):
+            wanted.add(entity_id)
+        found: list[dict[str, Any]] = []
+        for path in sorted(self.root.rglob("*.md"))[:2000]:
+            relative = str(path.relative_to(self.root))
+            if relative == exclude:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            match = None
+            for candidate in LINK_RE.finditer(text):
+                if candidate.group(1).strip() in wanted:
+                    match = candidate
+                    break
+            if match is None:
+                continue
+            page_entity, title = self._page_meta(text)
+            start = max(0, match.start() - 70)
+            end = min(len(text), match.end() + 90)
+            snippet = " ".join(text[start:end].split())
+            found.append(
+                {
+                    "entity_id": page_entity,
+                    "relative_path": relative,
+                    "title": title or relative,
+                    "snippet": snippet,
+                }
+            )
+        found.sort(key=lambda item: item["relative_path"])
+        return found[:limit]

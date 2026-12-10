@@ -19,6 +19,7 @@ from .bus import LiveBus
 from .collectors import collect_all
 from .copilot import ask_copilot
 from .db import GraphDB
+from .groups import GroupService
 from .models import Edge, Node
 from .settings import (
     EndpointSettings,
@@ -53,6 +54,20 @@ class WikiPayload(BaseModel):
     content: str = Field(default="", max_length=500_000)
 
 
+class GroupPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    members: list[str] = Field(default_factory=list)
+    color: str = Field(default="#c4a7ff", max_length=24)
+    tags: list[str] = Field(default_factory=list)
+
+
+class GroupPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    members: list[str] | None = None
+    color: str | None = Field(default=None, max_length=24)
+    tags: list[str] | None = None
+
+
 def create_app(
     db_path: str | Path | None = None,
     enable_collectors: bool = True,
@@ -68,6 +83,7 @@ def create_app(
         store = get_store()
     db = GraphDB(db_path or config.DB_PATH)
     views = ViewStore(views_dir or (config.DATA_DIR / "views"))
+    groups = GroupService(db)
     bus = LiveBus()
     runtime: dict[str, Any] = {"last_refresh": 0.0, "errors": [], "refresh_ms": 0}
 
@@ -97,6 +113,7 @@ def create_app(
             )
         )
         db.upsert_many(result.nodes, result.edges)
+        groups.refresh_all()
         snapshot = db.snapshot()
         snapshot["errors"] = result.errors
         snapshot["refresh_ms"] = int((time.time() - started) * 1000)
@@ -232,6 +249,41 @@ def create_app(
     def api_views_delete(view_id: str) -> dict[str, Any]:
         return {"deleted": views.delete(view_id)}
 
+    @app.get("/api/groups")
+    def api_groups_list() -> dict[str, Any]:
+        return {"groups": groups.list()}
+
+    @app.post("/api/groups")
+    def api_groups_create(payload: GroupPayload) -> dict[str, Any]:
+        try:
+            return groups.create(
+                payload.name,
+                payload.members,
+                color=payload.color,
+                tags=payload.tags,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.patch("/api/groups/{group_id}")
+    def api_groups_patch(group_id: str, payload: GroupPatch) -> dict[str, Any]:
+        try:
+            return groups.update(
+                group_id,
+                name=payload.name,
+                member_ids=payload.members,
+                color=payload.color,
+                tags=payload.tags,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="group not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.delete("/api/groups/{group_id}")
+    def api_groups_delete(group_id: str) -> dict[str, Any]:
+        return {"deleted": groups.delete(group_id)}
+
     def wiki_store() -> WikiStore:
         return WikiStore(store.current().vault.path)
 
@@ -247,7 +299,10 @@ def create_app(
         entity = db.entity(entity_id)
         if entity is None:
             raise HTTPException(status_code=404, detail="entity not found")
-        return wiki_store().read_page(entity_id, entity, db.neighbors(entity_id))
+        wiki = wiki_store()
+        page = wiki.read_page(entity_id, entity, db.neighbors(entity_id))
+        page["backlinks"] = wiki.backlinks(entity_id, exclude=page["relative_path"])
+        return page
 
     @app.put("/api/wiki/{entity_id}")
     def api_wiki_save(entity_id: str, payload: WikiPayload) -> dict[str, Any]:

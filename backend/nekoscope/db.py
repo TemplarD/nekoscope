@@ -97,6 +97,29 @@ class GraphDB:
                     },
                 )
 
+    # -- links ----------------------------------------------------------------
+
+    def unlink(self, source: str, target: str, kind: str | None = None) -> None:
+        query = "MATCH (a:Entity {id: $src})-[r:Link]->(b:Entity {id: $dst})"
+        params: dict[str, Any] = {"src": source, "dst": target}
+        if kind is not None:
+            query += " WHERE r.kind = $kind"
+            params["kind"] = kind
+        query += " DELETE r"
+        with self._lock:
+            self._conn.execute(query, params)
+
+    def delete_entity(self, entity_id: str) -> None:
+        """Delete an entity and every relation touching it."""
+        with self._lock:
+            self._conn.execute(
+                "MATCH (e:Entity {id: $id})-[r:Link]->() DELETE r", {"id": entity_id}
+            )
+            self._conn.execute(
+                "MATCH ()-[r:Link]->(e:Entity {id: $id}) DELETE r", {"id": entity_id}
+            )
+            self._conn.execute("MATCH (e:Entity {id: $id}) DELETE e", {"id": entity_id})
+
     # -- reads ----------------------------------------------------------------
 
     def snapshot(self) -> dict[str, Any]:

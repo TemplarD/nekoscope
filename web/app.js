@@ -52,6 +52,16 @@
   const palette = document.getElementById("palette");
   const paletteInput = document.getElementById("palette-input");
   const paletteList = document.getElementById("palette-list");
+  const groupModal = document.getElementById("group-modal");
+  const groupNameInput = document.getElementById("group-name");
+  const groupColorInput = document.getElementById("group-color");
+  const groupTagsInput = document.getElementById("group-tags");
+  const groupFilterInput = document.getElementById("group-filter");
+  const groupMembersBox = document.getElementById("group-members");
+  const groupError = document.getElementById("group-error");
+  const groupTitle = document.getElementById("group-title");
+  const groupSubmit = document.getElementById("group-submit");
+  const groupDelete = document.getElementById("group-delete");
 
   const state = {
     rawNodes: new Map(),
@@ -77,6 +87,7 @@
     clickTarget: null,
     selected: null,
     detailTab: "info",
+    groupEditing: null,
     hover: null,
     query: "",
     view: { x: 0, y: 0, k: 1 },
@@ -99,7 +110,7 @@
 
   function statusClass(status) {
     const value = String(status || "").toLowerCase();
-    if (["up", "running", "active", "served", "configured", "ok"].includes(value)) return "ok";
+    if (["up", "running", "active", "served", "configured", "ok", "in-use"].includes(value)) return "ok";
     if (["down", "failed", "error", "missing"].includes(value)) return "bad";
     return "warn";
   }
@@ -996,6 +1007,7 @@
       const response = await fetch(`/api/entity/${encodeURIComponent(id)}`, { cache: "no-store" });
       if (!response.ok) throw new Error(response.status);
       const data = await response.json();
+      if (state.selected !== id || state.detailTab !== "info") return;
       const renderLink = (item, direction) => {
         const arrow = direction === "out" ? "→" : "←";
         return `<div class="link-row" data-link="${escapeHtml(item.id)}">
@@ -1022,8 +1034,68 @@
           });
         });
       }
+
+      if (node.kind === "group") {
+        const members = (data.neighbors?.in || []).filter((item) => item.edge === "member-of");
+        if (members.length) {
+          const rows = members
+            .map(
+              (item) => `<div class="link-row" data-group-member="${escapeHtml(item.id)}">
+                <span class="dot ${statusClass(item.status)}"></span>
+                <span class="link-name">${escapeHtml(item.name)}</span>
+                <span class="link-kind">${escapeHtml(kindLabel(item.kind))}</span>
+              </div>`
+            )
+            .join("");
+          body.insertAdjacentHTML(
+            "beforeend",
+            `<div class="det-sec"><h3>Состав (${members.length})</h3><div class="links">${rows}</div></div>`
+          );
+          body.querySelectorAll("[data-group-member]").forEach((row) => {
+            row.addEventListener("click", () => {
+              const target = row.dataset.groupMember;
+              if (target && state.nodes.has(target)) {
+                selectNode(target);
+                focusNode(target);
+              }
+            });
+          });
+        }
+      }
     } catch (err) {
       /* graph API hiccup — details still show what we have */
+    }
+
+    if (state.selected !== id || state.detailTab !== "info") return;
+
+    if (node.kind === "group") {
+      body.insertAdjacentHTML(
+        "beforeend",
+        `<div class="det-sec"><div class="det-actions">
+          <button id="group-edit" class="ghost">Участники и настройки</button>
+          <button id="group-open-wiki" class="accent">Вики группы</button>
+          <button id="group-remove" class="ghost danger">Удалить</button>
+        </div></div>`
+      );
+      const editButton = body.querySelector("#group-edit");
+      if (editButton) editButton.addEventListener("click", () => openGroupModal(null, id));
+      const wikiButton = body.querySelector("#group-open-wiki");
+      if (wikiButton) {
+        wikiButton.addEventListener("click", () => {
+          state.detailTab = "wiki";
+          activateDetailTab("wiki");
+          loadWiki(id);
+        });
+      }
+      const removeButton = body.querySelector("#group-remove");
+      if (removeButton) removeButton.addEventListener("click", () => deleteGroupById(id));
+    } else {
+      body.insertAdjacentHTML(
+        "beforeend",
+        `<div class="det-sec"><div class="det-actions"><button id="group-add" class="ghost">＋ В группу</button></div></div>`
+      );
+      const addButton = body.querySelector("#group-add");
+      if (addButton) addButton.addEventListener("click", () => openGroupModal(id));
     }
   }
 
@@ -1045,19 +1117,23 @@
       </div>
       <textarea id="wiki-editor" class="wiki-editor" spellcheck="false"></textarea>
       <div id="wiki-preview-box" class="wiki-preview hidden"></div>
+      <div id="wiki-backlinks" class="wiki-backlinks"></div>
     `;
 
     const editor = body.querySelector("#wiki-editor");
     const pathLabel = body.querySelector("#wiki-path");
     const previewBox = body.querySelector("#wiki-preview-box");
+    const backlinksBox = body.querySelector("#wiki-backlinks");
 
     try {
       const response = await fetch(`/api/wiki/${encodeURIComponent(id)}`, { cache: "no-store" });
       if (!response.ok) throw new Error(response.status);
       const data = await response.json();
+      if (state.selected !== id || state.detailTab !== "wiki") return;
       editor.value = data.content || "";
       pathLabel.textContent = data.relative_path || "";
       pathLabel.title = data.path || "";
+      renderWikiBacklinks(backlinksBox, data.backlinks || []);
     } catch (error) {
       editor.value = "";
       pathLabel.textContent = "не удалось загрузить страницу";
@@ -1095,6 +1171,207 @@
         editor.classList.remove("hidden");
       }
     });
+
+    previewBox.addEventListener("click", (ev) => {
+      const link = ev.target.closest("[data-wiki-link]");
+      if (!link) return;
+      ev.preventDefault();
+      openWikiTarget(link.dataset.wikiLink);
+    });
+  }
+
+  function renderWikiBacklinks(box, backlinks) {
+    if (!box) return;
+    const heading = `<h3>Обратные ссылки (${backlinks.length})</h3>`;
+    if (!backlinks.length) {
+      box.innerHTML = heading + `<div class="small">пока никто не ссылается</div>`;
+      return;
+    }
+    box.innerHTML =
+      heading +
+      backlinks
+        .map(
+          (item) => `<div class="backlink" data-backlink="${escapeHtml(item.entity_id || "")}">
+            <div class="backlink-title">${escapeHtml(item.title || item.relative_path)}</div>
+            <div class="backlink-snippet">${escapeHtml(item.snippet || "")}</div>
+          </div>`
+        )
+        .join("");
+    box.querySelectorAll("[data-backlink]").forEach((row) => {
+      row.addEventListener("click", () => {
+        if (row.dataset.backlink) openWikiTarget(row.dataset.backlink);
+      });
+    });
+  }
+
+  function openWikiTarget(rawTarget) {
+    let target = String(rawTarget || "").trim();
+    if (target.startsWith("node:")) target = target.slice(5);
+    if (target.startsWith("dim:") || target.startsWith("note:")) {
+      flashHint("эта страница пока не сущность графа");
+      return;
+    }
+    if (!state.rawNodes.has(target)) {
+      flashHint("цель не найдена в графе");
+      return;
+    }
+    if (!state.nodes.has(target)) {
+      const rawNode = state.rawNodes.get(target);
+      if (rawNode && state.ui.clusterKinds.includes(rawNode.kind)) {
+        expandKind(rawNode.kind);
+      }
+    }
+    if (!state.nodes.has(target)) {
+      flashHint("узел скрыт в кластере — раскрой его");
+      return;
+    }
+    selectNode(target);
+    focusNode(target);
+    state.detailTab = "wiki";
+    activateDetailTab("wiki");
+    loadWiki(target);
+  }
+
+  async function refreshGraphNow() {
+    const response = await fetch("/api/graph", { cache: "no-store" });
+    if (!response.ok) return null;
+    const snapshot = await response.json();
+    applySnapshot(snapshot);
+    return snapshot;
+  }
+
+  function renderGroupMemberOptions(selectedIds) {
+    const nodes = [...state.rawNodes.values()]
+      .filter((node) => node.kind !== "group")
+      .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    groupMembersBox.innerHTML = nodes.length
+      ? nodes
+          .map((node) => {
+            const search = `${node.name} ${kindLabel(node.kind)} ${node.id}`.toLowerCase();
+            return `<label class="group-member" data-group-option data-search="${escapeHtml(search)}">
+              <input type="checkbox" value="${escapeHtml(node.id)}" ${selectedIds.has(node.id) ? "checked" : ""}>
+              <span class="dot ${statusClass(node.status)}"></span>
+              <span class="group-member-name">${escapeHtml(node.name)}</span>
+              <small>${escapeHtml(kindLabel(node.kind))}</small>
+            </label>`;
+          })
+          .join("")
+      : `<div class="small">пока нет сущностей для группы</div>`;
+  }
+
+  async function openGroupModal(preselectId, groupId = null) {
+    state.groupEditing = groupId;
+    groupError.textContent = "";
+    groupFilterInput.value = "";
+    let group = null;
+    if (groupId) {
+      try {
+        const response = await fetch("/api/groups", { cache: "no-store" });
+        if (!response.ok) throw new Error(response.status);
+        const data = await response.json();
+        group = (data.groups || []).find((item) => item.id === groupId) || null;
+      } catch (error) {
+        flashHint("не удалось загрузить группу");
+        return;
+      }
+      if (!group) {
+        flashHint("группа не найдена");
+        return;
+      }
+    }
+    const selected = new Set(group ? group.members.map((member) => member.id) : preselectId ? [preselectId] : []);
+    groupNameInput.value = group ? group.name : "";
+    groupColorInput.value = (group && group.props && group.props.color) || "#c4a7ff";
+    groupTagsInput.value =
+      group && group.props && Array.isArray(group.props.tags) ? group.props.tags.join(", ") : "";
+    groupTitle.textContent = group ? "Группа" : "Новая группа";
+    groupSubmit.textContent = group ? "Сохранить" : "Создать";
+    groupDelete.classList.toggle("hidden", !group);
+    renderGroupMemberOptions(selected);
+    groupModal.classList.remove("hidden");
+    setTimeout(() => groupNameInput.focus(), 30);
+  }
+
+  function closeGroupModal() {
+    if (groupModal) groupModal.classList.add("hidden");
+    state.groupEditing = null;
+    if (groupError) groupError.textContent = "";
+  }
+
+  async function deleteGroupById(groupId) {
+    if (!groupId) return false;
+    if (!window.confirm("Удалить группу? Заметка останется в vault.")) return false;
+    try {
+      const response = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(response.status);
+      closeGroupModal();
+      if (state.selected === groupId) closeDetails();
+      await refreshGraphNow();
+      flashHint("группа удалена");
+      return true;
+    } catch (error) {
+      flashHint("не удалось удалить группу");
+      return false;
+    }
+  }
+
+  if (groupModal) {
+    document.getElementById("group-close").addEventListener("click", closeGroupModal);
+    document.getElementById("group-cancel").addEventListener("click", closeGroupModal);
+    groupModal.addEventListener("click", (ev) => {
+      if (ev.target === groupModal) closeGroupModal();
+    });
+    groupFilterInput.addEventListener("input", () => {
+      const needle = groupFilterInput.value.trim().toLowerCase();
+      groupMembersBox.querySelectorAll("[data-group-option]").forEach((option) => {
+        option.classList.toggle("hidden", Boolean(needle) && !option.dataset.search.includes(needle));
+      });
+    });
+    groupDelete.addEventListener("click", () => deleteGroupById(state.groupEditing));
+    groupSubmit.addEventListener("click", async () => {
+      const name = groupNameInput.value.trim();
+      if (!name) {
+        groupError.textContent = "нужно название группы";
+        return;
+      }
+      const members = [...groupMembersBox.querySelectorAll("input[type=checkbox]:checked")].map(
+        (input) => input.value
+      );
+      if (!members.length) {
+        groupError.textContent = "выбери хотя бы одного участника";
+        return;
+      }
+      const payload = {
+        name,
+        members,
+        color: groupColorInput.value,
+        tags: groupTagsInput.value
+          .split(",")
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+      };
+      groupSubmit.disabled = true;
+      try {
+        const editing = state.groupEditing;
+        const response = await fetch(editing ? `/api/groups/${encodeURIComponent(editing)}` : "/api/groups", {
+          method: editing ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const group = await response.json();
+        closeGroupModal();
+        await refreshGraphNow();
+        if (state.nodes.has(group.id)) {
+          selectNode(group.id);
+          focusNode(group.id);
+        }
+      } catch (error) {
+        groupError.textContent = "не удалось: " + error.message;
+      } finally {
+        groupSubmit.disabled = false;
+      }
+    });
   }
 
   function renderWikiMarkdown(text) {
@@ -1104,7 +1381,10 @@
     html = html.replace(/^# (.*)$/gm, "<h1>$1</h1>");
     html = html.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
-    html = html.replace(/\[\[([^\]]+)\]\]/g, '<span class="wiki-link">[[$1]]</span>');
+    html = html.replace(/\[\[([^\]\|]+)(?:\|([^\]]+))?\]\]/g, (_, target, label) => {
+      const clean = target.trim();
+      return `<a href="#" class="wiki-link" data-wiki-link="${clean.replace(/"/g, "&quot;")}">${(label || clean).trim()}</a>`;
+    });
     html = html.replace(/^- (.*)$/gm, "<li>$1</li>");
     html = html.replace(/(<li>[\s\S]*?<\/li>)/g, "<ul>$1</ul>");
     html = html.replace(/\n{2,}/g, "</p><p>");
@@ -1374,6 +1654,7 @@
       return;
     }
     if (ev.key === "Escape") {
+      closeGroupModal();
       closePalette();
       closeDetails();
       closeAsk();

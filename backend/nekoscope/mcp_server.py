@@ -84,7 +84,7 @@ def graph_overview() -> str:
     )
 
 
-@server.tool(description="Список сущностей графа (id, kind, name, status). Фильтр по kind: machine|harness|provider|model|service|session|note|task|project.")
+@server.tool(description="Список сущностей графа (id, kind, name, status). Фильтр по kind: machine|harness|provider|model|service|session|note|task|project|group|datasource.")
 def list_entities(kind: str = "", limit: int = 60) -> str:
     graph = _api("/api/graph")
     items = [

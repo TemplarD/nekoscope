@@ -70,6 +70,36 @@
 
       <div id="tooltip" class="tooltip hidden"></div>
 
+      <div id="group-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="group-title">
+        <div class="modal-card">
+          <header class="modal-head">
+            <h2 id="group-title">Новая группа</h2>
+            <button id="group-close" class="icon" title="Закрыть">×</button>
+          </header>
+          <label class="field">Название
+            <input id="group-name" maxlength="80" placeholder="например, ночная смена" autocomplete="off">
+          </label>
+          <div class="field-row">
+            <label class="field">Цвет
+              <input id="group-color" type="color" value="#c4a7ff">
+            </label>
+            <label class="field">Теги
+              <input id="group-tags" placeholder="prod, night" autocomplete="off">
+            </label>
+          </div>
+          <label class="field">Участники
+            <input id="group-filter" placeholder="фильтр по имени или типу…" autocomplete="off">
+          </label>
+          <div id="group-members" class="group-members"></div>
+          <div id="group-error" class="form-error"></div>
+          <div class="modal-actions">
+            <button id="group-delete" class="ghost danger hidden">Удалить группу</button>
+            <button id="group-cancel" class="ghost">Отмена</button>
+            <button id="group-submit" class="accent">Создать</button>
+          </div>
+        </div>
+      </div>
+
       <div id="palette" class="palette hidden">
         <div class="palette-box">
           <input id="palette-input" type="text" placeholder="Узел, вид или команда…" autocomplete="off" spellcheck="false">
