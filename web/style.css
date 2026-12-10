@@ -703,3 +703,79 @@ button.ghost.active {
 .views-empty { padding: 10px; color: var(--muted); font-size: 12px; text-align: center; }
 .views-footer { padding: 6px; border-top: 1px solid var(--border); margin-top: 4px; }
 .views-footer button { width: 100%; padding: 7px; font-size: 11.5px; }
+
+/* ---------- detail tabs + wiki ---------- */
+.detail-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.detail-tabs button {
+  padding: 6px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+}
+.detail-tabs button:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+.detail-tabs button.active {
+  color: var(--accent);
+  background: rgba(126, 231, 255, 0.06);
+  border-color: rgba(126, 231, 255, 0.25);
+}
+
+.wiki-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.wiki-toolbar .small {
+  flex: 1;
+  min-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+.wiki-actions { display: flex; gap: 6px; }
+.wiki-actions button { padding: 6px 10px; font-size: 11.5px; }
+
+.wiki-editor {
+  width: 100%;
+  height: 48vh;
+  resize: vertical;
+  padding: 10px;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  outline: none;
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.wiki-editor:focus { border-color: rgba(126, 231, 255, 0.45); }
+
+.wiki-preview {
+  max-height: 52vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  word-break: break-word;
+}
+.wiki-preview.hidden { display: none; }
+.wiki-preview h1 { font-size: 18px; margin: 8px 0; }
+.wiki-preview h2 { font-size: 15px; margin: 10px 0 6px; }
+.wiki-preview h3 { font-size: 13px; margin: 8px 0 5px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); }
+.wiki-preview code { color: var(--accent); background: rgba(126, 231, 255, 0.08); padding: 1px 4px; border-radius: 4px; }
+.wiki-preview ul { margin: 4px 0 8px 18px; padding: 0; }
+.wiki-link { color: var(--accent); }

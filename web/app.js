@@ -46,6 +46,7 @@
   const statusText = document.getElementById("status-text");
   const clusterButton = document.getElementById("btn-clusters");
   const hintEl = document.getElementById("hint");
+  const detailTabs = document.getElementById("detail-tabs");
   const viewsBtn = document.getElementById("views-btn");
   const viewsPopover = document.getElementById("views-popover");
   const palette = document.getElementById("palette");
@@ -75,6 +76,7 @@
     pendingSelect: null,
     clickTarget: null,
     selected: null,
+    detailTab: "info",
     hover: null,
     query: "",
     view: { x: 0, y: 0, k: 1 },
@@ -412,7 +414,7 @@
       if (!displayNode) closeDetails();
       else if (details.dataset.open === "1") {
         if (displayNode.isCluster) renderClusterDetails(displayNode);
-        else loadDetails(state.selected);
+        else if (state.detailTab !== "wiki") loadDetails(state.selected);
       }
     }
   }
@@ -875,12 +877,27 @@
     }
     details.classList.remove("hidden");
     details.dataset.open = "1";
+    state.detailTab = "info";
+    activateDetailTab("info");
     const node = state.nodes.get(id);
-    if (node && node.isCluster) renderClusterDetails(node);
-    else loadDetails(id);
+    if (node && node.isCluster) {
+      if (detailTabs) detailTabs.classList.add("hidden");
+      renderClusterDetails(node);
+    } else {
+      if (detailTabs) detailTabs.classList.remove("hidden");
+      loadDetails(id);
+    }
+  }
+
+  function activateDetailTab(tab) {
+    if (!detailTabs) return;
+    detailTabs.querySelectorAll("[data-detail-tab]").forEach((button) => {
+      button.classList.toggle("active", button.dataset.detailTab === tab);
+    });
   }
 
   function renderClusterDetails(cluster) {
+    if (detailTabs) detailTabs.classList.add("hidden");
     document.getElementById("det-kind").textContent = `${kindLabel(cluster.kind)} · кластер`;
     document.getElementById("det-kind").style.color = kindColor(cluster.kind);
     document.getElementById("det-name").textContent = cluster.name;
@@ -944,6 +961,7 @@
   async function loadDetails(id) {
     const node = state.nodes.get(id);
     if (!node) return;
+    if (detailTabs) detailTabs.classList.remove("hidden");
     document.getElementById("det-kind").textContent = kindLabel(node.kind);
     document.getElementById("det-kind").style.color = kindColor(node.kind);
     document.getElementById("det-name").textContent = node.name;
@@ -1009,6 +1027,91 @@
     }
   }
 
+  async function loadWiki(id) {
+    const node = state.nodes.get(id);
+    if (!node) return;
+    document.getElementById("det-kind").textContent = "вики";
+    document.getElementById("det-kind").style.color = kindColor("note");
+    document.getElementById("det-name").textContent = node.name;
+
+    const body = document.getElementById("det-body");
+    body.innerHTML = `
+      <div class="wiki-toolbar">
+        <span id="wiki-path" class="small">загрузка…</span>
+        <span class="wiki-actions">
+          <button id="wiki-preview" class="ghost">Предпросмотр</button>
+          <button id="wiki-save" class="accent">Сохранить</button>
+        </span>
+      </div>
+      <textarea id="wiki-editor" class="wiki-editor" spellcheck="false"></textarea>
+      <div id="wiki-preview-box" class="wiki-preview hidden"></div>
+    `;
+
+    const editor = body.querySelector("#wiki-editor");
+    const pathLabel = body.querySelector("#wiki-path");
+    const previewBox = body.querySelector("#wiki-preview-box");
+
+    try {
+      const response = await fetch(`/api/wiki/${encodeURIComponent(id)}`, { cache: "no-store" });
+      if (!response.ok) throw new Error(response.status);
+      const data = await response.json();
+      editor.value = data.content || "";
+      pathLabel.textContent = data.relative_path || "";
+      pathLabel.title = data.path || "";
+    } catch (error) {
+      editor.value = "";
+      pathLabel.textContent = "не удалось загрузить страницу";
+    }
+
+    body.querySelector("#wiki-save").addEventListener("click", async () => {
+      const button = body.querySelector("#wiki-save");
+      const status = body.querySelector("#wiki-path");
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/wiki/${encodeURIComponent(id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: editor.value }),
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const data = await response.json();
+        status.textContent = `сохранено · ${data.relative_path}`;
+        status.title = data.path || "";
+      } catch (error) {
+        status.textContent = "ошибка сохранения: " + error;
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    body.querySelector("#wiki-preview").addEventListener("click", () => {
+      const hidden = previewBox.classList.contains("hidden");
+      if (hidden) {
+        previewBox.innerHTML = renderWikiMarkdown(editor.value);
+        previewBox.classList.remove("hidden");
+        editor.classList.add("hidden");
+      } else {
+        previewBox.classList.add("hidden");
+        editor.classList.remove("hidden");
+      }
+    });
+  }
+
+  function renderWikiMarkdown(text) {
+    let html = escapeHtml(text);
+    html = html.replace(/^### (.*)$/gm, "<h3>$1</h3>");
+    html = html.replace(/^## (.*)$/gm, "<h2>$1</h2>");
+    html = html.replace(/^# (.*)$/gm, "<h1>$1</h1>");
+    html = html.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+    html = html.replace(/\[\[([^\]]+)\]\]/g, '<span class="wiki-link">[[$1]]</span>');
+    html = html.replace(/^- (.*)$/gm, "<li>$1</li>");
+    html = html.replace(/(<li>[\s\S]*?<\/li>)/g, "<ul>$1</ul>");
+    html = html.replace(/\n{2,}/g, "</p><p>");
+    html = html.replace(/\n/g, "<br>");
+    return `<p>${html}</p>`;
+  }
+
   function focusNode(id) {
     const node = state.nodes.get(id);
     if (!node) return;
@@ -1032,9 +1135,23 @@
     details.classList.add("hidden");
     details.dataset.open = "0";
     state.selected = null;
+    state.detailTab = "info";
   }
 
   document.getElementById("det-close").addEventListener("click", closeDetails);
+
+  if (detailTabs) {
+    detailTabs.addEventListener("click", (ev) => {
+      const button = ev.target.closest("[data-detail-tab]");
+      if (!button) return;
+      const node = state.selected ? state.nodes.get(state.selected) : null;
+      if (!node || node.isCluster) return;
+      state.detailTab = button.dataset.detailTab;
+      activateDetailTab(state.detailTab);
+      if (state.detailTab === "wiki") loadWiki(state.selected);
+      else loadDetails(state.selected);
+    });
+  }
 
   // ---------- stats & legend ----------
   function renderStats() {

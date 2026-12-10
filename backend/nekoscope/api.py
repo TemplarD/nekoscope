@@ -30,6 +30,7 @@ from .settings import (
     test_endpoint,
 )
 from .views import ViewStore
+from .wiki import WikiStore
 
 
 class AskPayload(BaseModel):
@@ -46,6 +47,10 @@ class TestPayload(BaseModel):
 class ViewPayload(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     view: dict[str, Any]
+
+
+class WikiPayload(BaseModel):
+    content: str = Field(default="", max_length=500_000)
 
 
 def create_app(
@@ -226,6 +231,33 @@ def create_app(
     @app.delete("/api/views/{view_id}")
     def api_views_delete(view_id: str) -> dict[str, Any]:
         return {"deleted": views.delete(view_id)}
+
+    def wiki_store() -> WikiStore:
+        return WikiStore(store.current().vault.path)
+
+    @app.get("/api/wiki")
+    def api_wiki_list() -> dict[str, Any]:
+        return {
+            "vault": str(Path(wiki_store().root)),
+            "pages": wiki_store().list_pages(),
+        }
+
+    @app.get("/api/wiki/{entity_id}")
+    def api_wiki_page(entity_id: str) -> dict[str, Any]:
+        entity = db.entity(entity_id)
+        if entity is None:
+            raise HTTPException(status_code=404, detail="entity not found")
+        return wiki_store().read_page(entity_id, entity, db.neighbors(entity_id))
+
+    @app.put("/api/wiki/{entity_id}")
+    def api_wiki_save(entity_id: str, payload: WikiPayload) -> dict[str, Any]:
+        entity = db.entity(entity_id)
+        if entity is None:
+            raise HTTPException(status_code=404, detail="entity not found")
+        try:
+            return wiki_store().save_page(entity_id, str(entity.get("kind", "entity")), payload.content)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/api/entity/{entity_id}")
     def entity(entity_id: str) -> dict[str, Any]:
