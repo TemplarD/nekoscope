@@ -105,7 +105,8 @@ class VaultSettings(BaseModel):
 
 
 class PermissionsSettings(BaseModel):
-    mode: str = "read-only"
+    mode: Literal["read-only", "safe", "full"] = "read-only"
+    allow_units: list[str] = Field(default_factory=list)
 
 
 class Settings(BaseModel):

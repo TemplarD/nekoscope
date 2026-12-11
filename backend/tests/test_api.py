@@ -12,6 +12,7 @@ def make_client(tmp_path, views_dir=None):
         enable_collectors=False,
         settings_path=tmp_path / "config.toml",
         views_dir=views_dir or (tmp_path / "views"),
+        audit_path=tmp_path / "audit.jsonl",
     )
     return TestClient(app)
 
@@ -71,6 +72,25 @@ def test_default_views_seeded_once(tmp_path):
     reopened = ViewStore(tmp_path / "views")
     reopened.ensure_defaults()
     assert len(reopened.list()) == 6
+
+
+def test_processes_and_audit_endpoints(tmp_path):
+    with make_client(tmp_path) as client:
+        processes = client.get("/api/processes")
+        assert processes.status_code == 200
+        body = processes.json()
+        assert body["processes"] == []
+        assert body["policy"]["mode"] == "read-only"
+
+        denied = client.post(
+            "/api/actions",
+            json={"action": "restart", "unit": "ciadpi.service", "confirm": True},
+        )
+        assert denied.status_code == 403
+        audit = client.get("/api/audit?limit=5").json()
+        assert audit["records"][-1]["action"] == "restart"
+        assert audit["records"][-1]["ok"] is False
+        assert audit["policy"]["read_only"] is True
 
 
 def test_views_roundtrip(tmp_path):

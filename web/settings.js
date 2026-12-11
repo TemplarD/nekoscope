@@ -145,6 +145,7 @@
       ["ai", "AI"],
       ["collectors", "Коллекторы"],
       ["view", "Вид"],
+      ["actions", "Действия"],
       ["config", "Конфиг"],
     ];
     tabs.innerHTML = entries
@@ -199,6 +200,26 @@
         input.dataset.array = "true";
         if (input.dataset.path.endsWith("llama_ports")) input.dataset.number = "true";
       });
+    } else if (activeTab === "actions") {
+      const permissions = values.permissions || { mode: "read-only", allow_units: [] };
+      body.innerHTML = `
+        <div class="settings-warn"><b>Безопасность:</b> по умолчанию <code>read-only</code>. Даже в safe/full выполнять действия можно только для юнитов из allow-list; каждое действие пишется в аудит.</div>
+        <label class="field"><span>Политика ${badge("permissions.mode")}</span>
+          <select data-path="permissions.mode">${labeledOptions(
+            [
+              ["read-only", "read-only — только смотреть"],
+              ["safe", "safe — restart разрешённых юнитов"],
+              ["full", "full — start/stop/restart разрешённых"],
+            ],
+            permissions.mode
+          )}</select>
+        </label>
+        <label class="field"><span>Разрешённые юниты ${badge("permissions.allow_units")}</span>
+          <textarea data-path="permissions.allow_units" data-array="true" rows="4" placeholder="ciadpi-dotbridge.service, llama-qwen4vk.service">${esc((permissions.allow_units || []).join(", "))}</textarea>
+        </label>
+        <div class="settings-note">Действия выполняются через <code>systemctl</code> без shell. Если у сервиса нет прав в polkit/sudoers, действие вернёт ошибку и всё равно попадёт в аудит. MCP-инструменты действий появятся отдельно; сейчас MCP read-only.</div>
+        <div class="settings-note">Журнал аудита: <code>~/.local/share/nekoscope/audit.jsonl</code> · API <code>/api/audit</code></div>
+      `;
     } else if (activeTab === "view") {
       const kinds = new Set(values.ui.cluster_kinds || []);
       body.innerHTML = `

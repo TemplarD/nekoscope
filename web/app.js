@@ -133,6 +133,23 @@
   const viewsPopover = document.getElementById("views-popover");
   const dimsBtn = document.getElementById("dims-btn");
   const dimsPopover = document.getElementById("dims-popover");
+  const btnOps = document.getElementById("btn-ops");
+  const opsModal = document.getElementById("ops-modal");
+  const opsGrid = document.getElementById("ops-grid");
+  const opsPolicy = document.getElementById("ops-policy");
+  const opsSubtitle = document.getElementById("ops-subtitle");
+  const opsUpdated = document.getElementById("ops-updated");
+   const opsRefresh = document.getElementById("ops-refresh");
+   const opsAudit = document.getElementById("ops-audit");
+  const opsClose = document.getElementById("ops-close");
+  const processModal = document.getElementById("process-modal");
+  const processUnit = document.getElementById("process-unit");
+  const processTitle = document.getElementById("process-title");
+  const processTabs = document.getElementById("process-tabs");
+  const processBody = document.getElementById("process-body");
+  const processMessage = document.getElementById("process-message");
+  const processActions = document.getElementById("process-actions");
+  const processClose = document.getElementById("process-close");
   const palette = document.getElementById("palette");
   const paletteInput = document.getElementById("palette-input");
   const paletteList = document.getElementById("palette-list");
@@ -224,6 +241,8 @@
     orbit: null,
     dbFilters: { q: "", kind: "", status: "", since: "", until: "" },
     dbListMode: false,
+    opsTimer: null,
+    processState: null,
     taskEditing: null,
     dsEditing: null,
     knowledgeTimer: null,
@@ -2277,7 +2296,386 @@
   }
 
   function closeKnowledgeSearch() {
-    knowledgeModal.classList.add("hidden");
+    if (knowledgeModal) knowledgeModal.classList.add("hidden");
+  }
+
+  // ---------- operations wall & process inspector ----------
+  function fmtUptime(seconds) {
+    const total = Math.max(0, Number(seconds) || 0);
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    if (days) return `${days}д ${hours}ч`;
+    if (hours) return `${hours}ч ${minutes}м`;
+    return `${minutes}м`;
+  }
+
+  function fmtMb(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return "—";
+    return `${number.toFixed(1)} MB`;
+  }
+
+  function policyLabel(policy) {
+    if (!policy) return "read-only";
+    return policy.mode || "read-only";
+  }
+
+  async function refreshOps() {
+    if (!opsGrid) return;
+    try {
+      const response = await fetch("/api/processes", { cache: "no-store" });
+      if (!response.ok) throw new Error(response.status);
+      renderOps(await response.json());
+    } catch (err) {
+      opsGrid.innerHTML = `<div class="small">не удалось получить процессы: ${escapeHtml(String(err.message || err))}</div>`;
+    }
+  }
+
+  function renderOps(data) {
+    const policy = data.policy || {};
+    if (opsPolicy) opsPolicy.textContent = policyLabel(policy);
+    if (opsSubtitle) {
+      opsSubtitle.textContent = `${data.processes?.length || 0} процессов · политика ${policyLabel(policy)}`;
+    }
+    if (opsUpdated) opsUpdated.textContent = "обновлено " + new Date().toLocaleTimeString("ru-RU");
+    const processes = data.processes || [];
+    if (!processes.length) {
+      opsGrid.innerHTML = `<div class="small">нет процессов с известным PID. Коллектор systemd обновит данные при следующем цикле.</div>`;
+      return;
+    }
+    opsGrid.innerHTML = processes
+      .map(
+        (proc) => `<button class="ops-item" data-pid="${proc.pid}">
+          <div class="ops-item-head"><span class="ops-dot ${statusClass(proc.status)}"></span><strong>${escapeHtml(proc.label || proc.name || proc.unit)}</strong></div>
+          <div class="ops-item-unit">${escapeHtml(proc.unit || "—")} · pid ${proc.pid}</div>
+          <div class="ops-metrics"><span>RSS <b>${escapeHtml(fmtMb(proc.rss_mb))}</b></span><span>CPU <b>${Number(proc.cpu_percent || 0).toFixed(1)}%</b></span><span>uptime <b>${escapeHtml(fmtUptime(proc.uptime_s))}</b></span></div>
+        </button>`
+      )
+      .join("");
+  }
+
+  function openOps() {
+    if (!opsModal) return;
+    opsModal.classList.remove("hidden");
+    refreshOps();
+    if (state.opsTimer) clearInterval(state.opsTimer);
+    state.opsTimer = setInterval(refreshOps, 5000);
+  }
+
+  async function showAudit() {
+    if (!opsGrid) return;
+    if (state.opsTimer) clearInterval(state.opsTimer);
+    state.opsTimer = null;
+    try {
+      const response = await fetch("/api/audit?limit=50", { cache: "no-store" });
+      const data = await response.json();
+      if (opsPolicy) opsPolicy.textContent = policyLabel(data.policy);
+      if (opsSubtitle) opsSubtitle.textContent = `${data.records?.length || 0} записей аудита`;
+      if (opsUpdated) opsUpdated.textContent = "журнал действий";
+      const records = data.records || [];
+      if (!records.length) {
+        opsGrid.innerHTML = `<div class="small">аудит пуст: действий ещё не было.</div>`;
+        return;
+      }
+      opsGrid.innerHTML = records
+        .slice()
+        .reverse()
+        .map(
+          (record) => `<div class="process-link"><span>${escapeHtml(record.ts || "")} · ${escapeHtml(record.action || "")} ${escapeHtml(record.unit || "")}</span><b>${record.ok ? "ok" : "denied"}</b></div>`
+        )
+        .join("");
+    } catch (err) {
+      opsGrid.innerHTML = `<div class="small">не удалось прочитать аудит: ${escapeHtml(String(err.message || err))}</div>`;
+    }
+  }
+
+  function closeOps() {
+    if (!opsModal) return;
+    opsModal.classList.add("hidden");
+    if (state.opsTimer) clearInterval(state.opsTimer);
+    state.opsTimer = null;
+  }
+
+  function closeProcess() {
+    if (!processModal) return;
+    processModal.classList.add("hidden");
+    if (state.processState?.logTimer) clearInterval(state.processState.logTimer);
+    state.processState = null;
+    if (processBody) processBody.innerHTML = "";
+  }
+
+  async function openProcess(pid) {
+    if (!processModal) return;
+    const previous = state.processState;
+    if (previous?.logTimer) clearInterval(previous.logTimer);
+    state.processState = { pid, tab: "overview", detail: null, logs: null, paused: false, logQuery: "", token: 0 };
+    processModal.classList.remove("hidden");
+    if (processUnit) processUnit.textContent = "pid " + pid;
+    if (processTitle) processTitle.textContent = "Процесс";
+    if (processMessage) processMessage.textContent = "";
+    if (processBody) processBody.innerHTML = `<div class="small">загрузка…</div>`;
+    if (processActions) processActions.innerHTML = "";
+    activateProcessTab("overview");
+
+    const token = ++state.processState.token;
+    try {
+      const response = await fetch(`/api/processes/${pid}`, { cache: "no-store" });
+      if (!response.ok) throw new Error(response.status);
+      const detail = await response.json();
+      if (!state.processState || state.processState.token !== token) return;
+      state.processState.detail = detail;
+      if (processUnit) processUnit.textContent = detail.unit || `pid ${detail.pid}`;
+      if (processTitle) processTitle.textContent = detail.unit || detail.name || `pid ${detail.pid}`;
+      renderProcessActions();
+      renderProcessTab();
+      startProcessLogTimer();
+    } catch (err) {
+      if (processBody) processBody.innerHTML = `<div class="small">не удалось открыть процесс: ${escapeHtml(String(err.message || err))}</div>`;
+    }
+  }
+
+  function renderProcessActions() {
+    if (!processActions || !state.processState?.detail) return;
+    const detail = state.processState.detail;
+    const policy = detail.policy || {};
+    const unit = detail.unit || "";
+    const canRestart = unit && !policy.read_only && (policy.actions || []).includes("restart");
+    processActions.innerHTML = `<button class="ghost" data-process-action="restart" ${canRestart ? "" : "disabled"} title="${canRestart ? "systemctl restart" : "политика не разрешает действия"}">↻ Перезапустить</button>`;
+  }
+
+  function startProcessLogTimer() {
+    const current = state.processState;
+    if (!current) return;
+    if (current.logTimer) clearInterval(current.logTimer);
+    current.logTimer = setInterval(() => {
+      if (state.processState !== current) return;
+      if (current.tab === "logs" && !current.paused) loadProcessLogs();
+    }, 5000);
+  }
+
+  function activateProcessTab(tab) {
+    if (!state.processState) return;
+    state.processState.tab = tab;
+    if (processTabs) {
+      for (const button of processTabs.querySelectorAll("[data-process-tab]")) {
+        button.classList.toggle("active", button.dataset.processTab === tab);
+      }
+    }
+    renderProcessTab();
+  }
+
+  function renderProcessTab() {
+    const current = state.processState;
+    if (!current || !processBody) return;
+    const detail = current.detail;
+    if (!detail) return;
+    if (current.tab === "overview") {
+      const policy = detail.policy || {};
+      processBody.innerHTML = `<div class="process-grid">
+        <div class="process-metric"><span>PID</span><b>${detail.pid}</b></div>
+        <div class="process-metric"><span>RSS</span><b>${escapeHtml(fmtMb(detail.rss_mb))}</b></div>
+        <div class="process-metric"><span>CPU</span><b>${Number(detail.cpu_percent || 0).toFixed(1)}%</b></div>
+        <div class="process-metric"><span>потоки</span><b>${detail.threads || 0}</b></div>
+        <div class="process-metric"><span>uptime</span><b>${escapeHtml(fmtUptime(detail.uptime_s))}</b></div>
+        <div class="process-metric"><span>состояние</span><b>${escapeHtml(detail.state || detail.status || "—")}</b></div>
+      </div>
+      <div class="process-cmd">${escapeHtml(detail.cmdline || "—")}</div>
+      <p class="small">политика действий: <b>${escapeHtml(policyLabel(policy))}</b>${policy.allow_units?.length ? " · allow: " + escapeHtml(policy.allow_units.join(", ")) : ""}</p>`;
+      return;
+    }
+    if (current.tab === "logs") {
+      renderLogsView();
+      loadProcessLogs();
+      return;
+    }
+    if (current.tab === "sessions") {
+      processBody.innerHTML = `<div class="small">загрузка сессий…</div>`;
+      loadProcessSessions();
+      return;
+    }
+    if (current.tab === "links") {
+      const links = detail.links || [];
+      if (!links.length) {
+        processBody.innerHTML = `<div class="small">связей в графе нет.</div>`;
+        return;
+      }
+      processBody.innerHTML = links
+        .map(
+          (link) => `<div class="process-link"><span>${escapeHtml(link.kind || "link")}</span><button data-process-link="${escapeHtml(link.id)}">${escapeHtml(link.id)}</button></div>`
+        )
+        .join("");
+      return;
+    }
+    if (current.tab === "notes") {
+      processBody.innerHTML = `<div class="small">загрузка заметки…</div>`;
+      loadProcessNotes();
+    }
+  }
+
+  function renderLogsView() {
+    const current = state.processState;
+    if (!current) return;
+    processBody.innerHTML = `<div class="log-toolbar">
+      <input id="proc-log-search" placeholder="фильтр по логам…" value="${escapeHtml(current.logQuery || "")}" autocomplete="off">
+      <label class="small"><input id="proc-log-pause" type="checkbox" ${current.paused ? "checked" : ""}> пауза</label>
+      <button id="proc-log-refresh" class="ghost">Обновить</button>
+      <button id="proc-log-download" class="ghost">Скачать</button>
+    </div>
+    <pre id="proc-log-box" class="log-box">${escapeHtml((current.logs?.lines || []).join("\n") || "лог пока пуст")}</pre>`;
+  }
+
+  async function loadProcessLogs() {
+    const current = state.processState;
+    if (!current || !current.detail) return;
+    const query = current.logQuery || "";
+    try {
+      const response = await fetch(
+        `/api/processes/${current.pid}/logs?lines=300&q=${encodeURIComponent(query)}`,
+        { cache: "no-store" }
+      );
+      if (!response.ok) throw new Error(response.status);
+      const data = await response.json();
+      if (state.processState !== current) return;
+      current.logs = data;
+      const box = document.getElementById("proc-log-box");
+      if (box) box.textContent = (data.lines || []).join("\n") || (data.error ? data.error : "лог пока пуст");
+    } catch (err) {
+      const box = document.getElementById("proc-log-box");
+      if (box) box.textContent = "не удалось прочитать лог: " + String(err.message || err);
+    }
+  }
+
+  async function loadProcessSessions() {
+    const current = state.processState;
+    if (!current) return;
+    try {
+      const response = await fetch(`/api/processes/${current.pid}/sessions`, { cache: "no-store" });
+      const data = await response.json();
+      if (state.processState !== current) return;
+      if (!data.sessions?.length) {
+        processBody.innerHTML = `<div class="small">сессий, связанных с этим процессом, не найдено.</div>`;
+        return;
+      }
+      processBody.innerHTML = data.sessions
+        .map((session) => `<div class="process-link"><span>${escapeHtml(session.name || session.id)}</span><button data-process-node="${escapeHtml(session.id)}">открыть</button></div>`)
+        .join("");
+    } catch (err) {
+      processBody.innerHTML = `<div class="small">ошибка: ${escapeHtml(String(err.message || err))}</div>`;
+    }
+  }
+
+  async function loadProcessNotes() {
+    const current = state.processState;
+    if (!current || !current.detail?.entity_id) {
+      processBody.innerHTML = `<div class="small">у процесса нет сущности в графе — заметку не к чему привязать.</div>`;
+      return;
+    }
+    try {
+      const response = await fetch(`/api/wiki/${encodeURIComponent(current.detail.entity_id)}`, { cache: "no-store" });
+      if (!response.ok) throw new Error(response.status);
+      const page = await response.json();
+      if (state.processState !== current) return;
+      processBody.innerHTML = `<textarea id="proc-note" class="process-note" spellcheck="false">${escapeHtml(page.content || "")}</textarea>
+        <div class="process-actions"><button id="proc-note-save" class="ghost">Сохранить заметку</button></div>`;
+    } catch (err) {
+      processBody.innerHTML = `<div class="small">не удалось загрузить заметку: ${escapeHtml(String(err.message || err))}</div>`;
+    }
+  }
+
+  async function saveProcessNote() {
+    const current = state.processState;
+    const note = document.getElementById("proc-note");
+    if (!current || !note || !current.detail?.entity_id) return;
+    try {
+      const response = await fetch(`/api/wiki/${encodeURIComponent(current.detail.entity_id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: note.value }),
+      });
+      if (!response.ok) throw new Error(response.status);
+      if (processMessage) processMessage.textContent = "заметка сохранена";
+    } catch (err) {
+      if (processMessage) processMessage.textContent = "ошибка сохранения: " + String(err.message || err);
+    }
+  }
+
+  async function runProcessAction(action) {
+    const current = state.processState;
+    const unit = current?.detail?.unit;
+    if (!unit) return;
+    if (!window.confirm(`Выполнить ${action} для ${unit}?`)) return;
+    try {
+      const response = await fetch("/api/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, unit, confirm: true, actor: "ui" }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || response.status);
+      if (processMessage) processMessage.textContent = `${action} ${unit}: ok`;
+    } catch (err) {
+      if (processMessage) processMessage.textContent = "отказ: " + String(err.message || err);
+    }
+  }
+
+  if (btnOps) btnOps.addEventListener("click", openOps);
+  if (opsClose) opsClose.addEventListener("click", closeOps);
+  if (opsRefresh) opsRefresh.addEventListener("click", refreshOps);
+  if (opsAudit) opsAudit.addEventListener("click", showAudit);
+  if (opsGrid) {
+    opsGrid.addEventListener("click", (ev) => {
+      const item = ev.target.closest("[data-pid]");
+      if (item) openProcess(Number(item.dataset.pid));
+    });
+  }
+  if (processClose) processClose.addEventListener("click", closeProcess);
+  if (processTabs) {
+    processTabs.addEventListener("click", (ev) => {
+      const button = ev.target.closest("[data-process-tab]");
+      if (button) activateProcessTab(button.dataset.processTab);
+    });
+  }
+  if (processBody) {
+    processBody.addEventListener("input", (ev) => {
+      if (ev.target.id === "proc-log-search" && state.processState) {
+        state.processState.logQuery = ev.target.value;
+      }
+    });
+    processBody.addEventListener("change", (ev) => {
+      if (ev.target.id === "proc-log-pause" && state.processState) {
+        state.processState.paused = ev.target.checked;
+      }
+    });
+    processBody.addEventListener("click", (ev) => {
+      if (ev.target.id === "proc-log-refresh") loadProcessLogs();
+      if (ev.target.id === "proc-log-download") {
+        const text = (state.processState?.logs?.lines || []).join("\n");
+        const blob = new Blob([text], { type: "text/plain" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = (state.processState?.detail?.unit || "process") + ".log";
+        link.click();
+        URL.revokeObjectURL(link.href);
+      }
+      if (ev.target.id === "proc-note-save") saveProcessNote();
+      const node = ev.target.closest("[data-process-node]");
+      if (node) {
+        closeProcess();
+        selectNode(node.dataset.processNode);
+      }
+      const link = ev.target.closest("[data-process-link]");
+      if (link) {
+        closeProcess();
+        selectNode(link.dataset.processLink);
+      }
+    });
+  }
+  if (processActions) {
+    processActions.addEventListener("click", (ev) => {
+      const button = ev.target.closest("[data-process-action]");
+      if (button && !button.disabled) runProcessAction(button.dataset.processAction);
+    });
   }
 
   async function runKnowledgeSearch(query) {
@@ -2985,6 +3383,8 @@
       closeTaskModal();
       closeDatasourceModal();
       closeKnowledgeSearch();
+      closeProcess();
+      closeOps();
       closePalette();
       closeDetails();
       closeAsk();
@@ -3276,6 +3676,7 @@
       { label: "Обновить граф", hint: "↻", action: fetchGraph },
       { label: "Спросить Neko", hint: "✦", action: () => document.getElementById("btn-ask")?.click() },
       { label: "Поиск по знаниям", hint: "Ctrl+Shift+F", action: () => openKnowledgeSearch() },
+      { label: "Operations wall", hint: "▤", action: () => openOps() },
       { label: "База: активные сессии", hint: "вид", action: () => applyViewById("default-active-sessions") },
     ];
     for (const dimension of DIMENSIONS) {
@@ -3462,6 +3863,8 @@
       y: Math.round(node.y),
       z: Math.round(node.z || 0),
     })),
+    openOps,
+    openProcess,
     openKnowledgeSearch,
   };
 

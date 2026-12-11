@@ -174,5 +174,17 @@ mode = "read-only"                       # read-only | safe-actions | full (эт
 | 2 | AI + коллекторы + внешний вид + конфиг-инспектор, GET/PUT/test/validate, TOML |
 | 3 | Vault path, FTS/embeddings-настройки |
 | 4 | Настройки измерений (в самих измерениях, не здесь) |
-| 5 | Permissions mode, allowlist, аудит |
-| 6 | Экспорт/импорт профилей конфигурации, миграции версий |
+| 5 | Permissions mode, allowlist, аудит | ✅ v0.9.0 |
+| 6 | Экспорт/импорт профилей конфигурации, миграции версий | |
+
+## 10. Действия (permissions)
+
+`permissions.mode`:
+
+| mode | Что разрешено |
+|---|---|
+| `read-only` | ничего; кнопки действий disabled, API `/api/actions` → 403 |
+| `safe` | `restart` только для юнитов из `permissions.allow_units` |
+| `full` | `start`, `stop`, `restart` только для allow-list |
+
+`allow_units` — список имён `*.service`. Действие всё равно требует `confirm=true`, выполняется через `systemctl` без shell и пишется в `~/.local/share/nekoscope/audit.jsonl` (даже отказ).

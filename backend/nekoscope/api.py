@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from . import config
+from .actions import ActionError, ActionService, AuditLog
 from .bus import LiveBus
 from .collectors import collect_all
 from .copilot import ask_copilot
@@ -22,6 +23,7 @@ from .datasources import DatasourceService
 from .db import GraphDB
 from .groups import GroupService
 from .models import Edge, Node
+from .processes import ProcessService
 from .query import query_snapshot
 from .search import SearchIndex
 from .tasks import TaskService
@@ -106,12 +108,20 @@ class DatasourcePatch(BaseModel):
     tags: list[str] | None = None
 
 
+class ActionPayload(BaseModel):
+    action: str = Field(min_length=1, max_length=20)
+    unit: str = Field(min_length=1, max_length=200)
+    confirm: bool = False
+    actor: str = Field(default="ui", max_length=80)
+
+
 def create_app(
     db_path: str | Path | None = None,
     enable_collectors: bool = True,
     settings_path: str | Path | None = None,
     settings_store: SettingsStore | None = None,
     views_dir: str | Path | None = None,
+    audit_path: str | Path | None = None,
 ) -> FastAPI:
     if settings_store is not None:
         store = set_store(settings_store)
@@ -125,6 +135,9 @@ def create_app(
     groups = GroupService(db)
     tasks = TaskService(db)
     datasources = DatasourceService(db)
+    processes = ProcessService(db)
+    audit = AuditLog(audit_path or (config.DATA_DIR / "audit.jsonl"))
+    actions = ActionService(audit)
     bus = LiveBus()
     runtime: dict[str, Any] = {"last_refresh": 0.0, "errors": [], "refresh_ms": 0}
 
@@ -203,6 +216,7 @@ def create_app(
             "settings": str(store.path),
             "refresh_s": store.current().server.refresh_seconds,
             "collectors": enable_collectors,
+            "policy": store.current().permissions.mode,
         }
 
     @app.get("/api/graph")
@@ -465,6 +479,43 @@ def create_app(
     @app.delete("/api/datasources/{source_id}")
     def api_datasources_delete(source_id: str) -> dict[str, Any]:
         return {"deleted": datasources.delete(source_id)}
+
+    # -- processes / actions -------------------------------------------------
+
+    @app.get("/api/processes")
+    def api_processes() -> dict[str, Any]:
+        return processes.list()
+
+    @app.get("/api/processes/{pid}")
+    def api_process(pid: int) -> dict[str, Any]:
+        try:
+            return processes.detail(pid)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="process not found") from exc
+
+    @app.get("/api/processes/{pid}/logs")
+    def api_process_logs(pid: int, lines: int = 200, q: str = "") -> dict[str, Any]:
+        return processes.logs(pid, lines=lines, q=q)
+
+    @app.get("/api/processes/{pid}/sessions")
+    def api_process_sessions(pid: int) -> dict[str, Any]:
+        return processes.sessions(pid)
+
+    @app.post("/api/actions")
+    def api_action(payload: ActionPayload) -> dict[str, Any]:
+        try:
+            return actions.perform(
+                payload.action,
+                payload.unit,
+                confirm=payload.confirm,
+                actor=payload.actor,
+            )
+        except ActionError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @app.get("/api/audit")
+    def api_audit(limit: int = 100) -> dict[str, Any]:
+        return {"records": audit.tail(limit), "policy": actions.policy()}
 
     def wiki_store() -> WikiStore:
         return WikiStore(store.current().vault.path)

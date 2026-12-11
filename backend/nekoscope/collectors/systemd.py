@@ -32,6 +32,39 @@ def _list_units() -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def _unit_facts(name: str) -> dict[str, object]:
+    """Best-effort MainPID / memory / start facts for a unit (read-only)."""
+    try:
+        proc = subprocess.run(
+            [
+                "systemctl",
+                "show",
+                name,
+                "--property=MainPID",
+                "--property=MemoryCurrent",
+                "--property=ActiveEnterTimestamp",
+                "--no-pager",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    facts: dict[str, object] = {}
+    for line in proc.stdout.splitlines():
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if key == "MainPID" and value.isdigit():
+            facts["pid"] = int(value)
+        elif key == "MemoryCurrent" and value.isdigit():
+            facts["memory_current_mb"] = round(int(value) / (1024 * 1024), 1)
+        elif key == "ActiveEnterTimestamp" and value:
+            facts["active_enter_at"] = value
+    return facts
+
+
 def _status(active: str, sub: str) -> str:
     if active == "failed":
         return "failed"
@@ -60,6 +93,7 @@ def collect() -> CollectResult:
             continue
         if active != "failed" and not pattern.search(name):
             continue
+        facts = _unit_facts(name) if active == "active" else {}
         nodes.append(
             Node(
                 id=f"unit:{name}",
@@ -73,6 +107,7 @@ def collect() -> CollectResult:
                     "sub": sub,
                     "load": unit.get("load", ""),
                     "scope": "system",
+                    **facts,
                 },
             )
         )

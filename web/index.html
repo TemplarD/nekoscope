@@ -30,6 +30,7 @@
         </div>
         <button id="btn-fit" class="ghost" title="Вписать граф в экран (F)">⤢</button>
         <button id="btn-clusters" class="ghost" title="Кластеры (G)">◧</button>
+        <button id="btn-ops" class="ghost" title="Operations wall">▤</button>
         <button id="btn-settings" class="ghost" title="Настройки">⚙</button>
         <button id="btn-ask" class="accent">✦ Спросить Neko</button>
       </div>
@@ -242,6 +243,53 @@
           </label>
           <label class="knowledge-mode"><input id="knowledge-semantic" type="checkbox"> смысловой поиск через локальные embeddings</label>
           <div id="knowledge-results" class="knowledge-results"></div>
+        </div>
+      </div>
+
+      <div id="ops-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ops-title">
+        <div class="modal-card ops-card">
+          <header class="modal-head">
+            <div>
+              <h2 id="ops-title">Operations wall</h2>
+              <p class="small" id="ops-subtitle">работающие сервисы · read-only</p>
+            </div>
+            <div class="modal-head-actions">
+              <span id="ops-policy" class="chip">read-only</span>
+              <button id="ops-close" class="icon" title="Закрыть">×</button>
+            </div>
+          </header>
+          <div id="ops-grid" class="ops-grid"></div>
+          <footer class="modal-foot">
+            <span id="ops-updated" class="small"></span>
+            <div class="process-actions">
+              <button id="ops-audit" class="ghost">Аудит</button>
+              <button id="ops-refresh" class="ghost">Обновить</button>
+            </div>
+          </footer>
+        </div>
+      </div>
+
+      <div id="process-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="process-title">
+        <div class="modal-card process-card">
+          <header class="modal-head">
+            <div>
+              <span id="process-unit" class="chip">—</span>
+              <h2 id="process-title">Процесс</h2>
+            </div>
+            <button id="process-close" class="icon" title="Закрыть">×</button>
+          </header>
+          <div class="process-tabs" id="process-tabs">
+            <button data-process-tab="overview" class="active">Обзор</button>
+            <button data-process-tab="logs">Логи</button>
+            <button data-process-tab="sessions">Сессии</button>
+            <button data-process-tab="links">Связи</button>
+            <button data-process-tab="notes">Заметки</button>
+          </div>
+          <div id="process-body" class="process-body"></div>
+          <footer class="modal-foot">
+            <span id="process-message" class="small"></span>
+            <div id="process-actions" class="process-actions"></div>
+          </footer>
         </div>
       </div>
 

@@ -155,6 +155,20 @@ def failed_units() -> str:
     return _j({"returncode": proc.returncode, "units": data})
 
 
+@server.tool(description="Список процессов сервисов с PID, RSS, CPU и uptime (read-only).")
+def list_processes() -> str:
+    return _j(_api("/api/processes"))
+
+
+@server.tool(description="Последние строки журнала процесса/юнита по PID (read-only).")
+def process_logs(pid: int, lines: int = 100, contains: str = "") -> str:
+    data = _api(
+        f"/api/processes/{int(pid)}/logs",
+        params={"lines": max(1, min(int(lines), 500)), "q": contains},
+    )
+    return _j(data)
+
+
 @server.tool(description="Спросить локальную ИИ-модель Neko о состоянии системы (анализ, без изменений).")
 def ask_local_ai(question: str) -> str:
     response = httpx.post(
