@@ -13,6 +13,7 @@ def make_client(tmp_path, views_dir=None):
         settings_path=tmp_path / "config.toml",
         views_dir=views_dir or (tmp_path / "views"),
         audit_path=tmp_path / "audit.jsonl",
+        history_path=tmp_path / "history.db",
     )
     return TestClient(app)
 
@@ -91,6 +92,16 @@ def test_processes_and_audit_endpoints(tmp_path):
         assert audit["records"][-1]["action"] == "restart"
         assert audit["records"][-1]["ok"] is False
         assert audit["policy"]["read_only"] is True
+
+
+def test_history_endpoints(tmp_path):
+    with make_client(tmp_path) as client:
+        history = client.get("/api/history?node_id=unit:missing&limit=5")
+        assert history.status_code == 200
+        assert history.json()["events"] == []
+        series = client.get("/api/history/series?node_id=unit:missing&hours=24")
+        assert series.status_code == 200
+        assert series.json()["points"] == []
 
 
 def test_views_roundtrip(tmp_path):

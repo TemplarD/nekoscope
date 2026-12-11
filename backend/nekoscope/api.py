@@ -22,9 +22,11 @@ from .copilot import ask_copilot
 from .datasources import DatasourceService
 from .db import GraphDB
 from .groups import GroupService
+from .history import HistoryStore
 from .models import Edge, Node
 from .processes import ProcessService
 from .query import query_snapshot
+from .replay import SessionReplay
 from .search import SearchIndex
 from .tasks import TaskService
 from .settings import (
@@ -122,6 +124,7 @@ def create_app(
     settings_store: SettingsStore | None = None,
     views_dir: str | Path | None = None,
     audit_path: str | Path | None = None,
+    history_path: str | Path | None = None,
 ) -> FastAPI:
     if settings_store is not None:
         store = set_store(settings_store)
@@ -138,11 +141,14 @@ def create_app(
     processes = ProcessService(db)
     audit = AuditLog(audit_path or (config.DATA_DIR / "audit.jsonl"))
     actions = ActionService(audit)
+    history = HistoryStore(history_path or (config.DATA_DIR / "history.db"))
+    replay = SessionReplay(db)
     bus = LiveBus()
     runtime: dict[str, Any] = {"last_refresh": 0.0, "errors": [], "refresh_ms": 0}
 
     def collect_once() -> dict[str, Any]:
         started = time.time()
+        before = {node["id"]: node for node in db.snapshot()["nodes"]}
         result = collect_all()
         result.nodes.append(
             Node(
@@ -167,6 +173,8 @@ def create_app(
             )
         )
         db.upsert_many(result.nodes, result.edges)
+        history.record(before, result.nodes)
+        history.seed(result.nodes)
         db.refresh_session_statuses()
         groups.refresh_all()
         snapshot = db.snapshot()
@@ -516,6 +524,23 @@ def create_app(
     @app.get("/api/audit")
     def api_audit(limit: int = 100) -> dict[str, Any]:
         return {"records": audit.tail(limit), "policy": actions.policy()}
+
+    @app.get("/api/history")
+    def api_history(node_id: str = "", limit: int = 100) -> dict[str, Any]:
+        return {"events": history.list(node_id=node_id, limit=limit)}
+
+    @app.get("/api/history/series")
+    def api_history_series(node_id: str, hours: int = 24) -> dict[str, Any]:
+        return {"node_id": node_id, "hours": hours, "points": history.series(node_id, hours)}
+
+    @app.get("/api/session-replay")
+    def api_session_replay(entity_id: str, limit: int = 200) -> dict[str, Any]:
+        try:
+            return replay.messages(entity_id, limit=limit)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="session not found") from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     def wiki_store() -> WikiStore:
         return WikiStore(store.current().vault.path)

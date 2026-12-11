@@ -150,6 +150,11 @@
   const processMessage = document.getElementById("process-message");
   const processActions = document.getElementById("process-actions");
   const processClose = document.getElementById("process-close");
+  const replayModal = document.getElementById("replay-modal");
+  const replayTitle = document.getElementById("replay-title");
+  const replayMeta = document.getElementById("replay-meta");
+  const replayLog = document.getElementById("replay-log");
+  const replayClose = document.getElementById("replay-close");
   const palette = document.getElementById("palette");
   const paletteInput = document.getElementById("palette-input");
   const paletteList = document.getElementById("palette-list");
@@ -1335,6 +1340,15 @@
       closeDetails();
       return;
     }
+    if (state.rawNodes.has(id) && !state.nodes.has(id)) {
+      const node = state.rawNodes.get(id);
+      state.hiddenKinds.delete(node.kind);
+      state.expandedKinds.add(node.kind);
+      state.ui.semanticZoom = false;
+      state.semanticMode = "auto";
+      rebuildDisplay();
+      renderLegend();
+    }
     showSingleNode(id);
   }
 
@@ -1585,6 +1599,15 @@
         "beforeend",
         `<div class="det-sec"><div class="det-summary">${escapeHtml(node.summary)}</div></div>`
       );
+    }
+
+    if (node.kind === "session") {
+      body.insertAdjacentHTML(
+        "beforeend",
+        `<div class="det-sec"><div class="det-actions"><button id="det-replay" class="ghost">▶ Реплей сессии</button></div></div>`
+      );
+      const replayButton = body.querySelector("#det-replay");
+      if (replayButton) replayButton.addEventListener("click", () => openReplay(id));
     }
 
     const props = Object.entries(node.props || {}).filter(
@@ -2619,6 +2642,135 @@
     }
   }
 
+  // ---------- session replay & history ----------
+  function formatEventTime(ts) {
+    const value = Number(ts);
+    if (!Number.isFinite(value)) return "—";
+    return new Date(value * 1000).toLocaleString("ru-RU", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function closeReplay() {
+    if (replayModal) replayModal.classList.add("hidden");
+  }
+
+  async function openReplay(entityId) {
+    if (!replayModal || !replayLog) return;
+    replayModal.classList.remove("hidden");
+    if (replayTitle) replayTitle.textContent = "Сессия";
+    if (replayMeta) replayMeta.textContent = "загрузка…";
+    replayLog.innerHTML = "";
+    try {
+      const response = await fetch(
+        `/api/session-replay?entity_id=${encodeURIComponent(entityId)}&limit=300`,
+        { cache: "no-store" }
+      );
+      if (!response.ok) throw new Error(response.status);
+      const data = await response.json();
+      if (replayTitle) replayTitle.textContent = data.title || data.session_id || "Сессия";
+      if (replayMeta) {
+        replayMeta.textContent = `${data.profile || ""} · ${data.count || 0} сообщений · ${data.status || ""}`;
+      }
+      const messages = data.messages || [];
+      if (!messages.length) {
+        replayLog.innerHTML = `<div class="small">в сессии нет сообщений.</div>`;
+        return;
+      }
+      replayLog.innerHTML = messages
+        .map((message) => {
+          const role = ["user", "assistant", "tool", "system"].includes(message.role)
+            ? message.role
+            : "other";
+          const tools = (message.tools || []).length
+            ? `<div class="replay-tools">tools: ${escapeHtml(message.tools.join(", "))}</div>`
+            : "";
+          return `<div class="replay-msg ${role}">
+            <div class="replay-role">${escapeHtml(role)}${message.tool_name ? " · " + escapeHtml(message.tool_name) : ""}</div>
+            <div class="replay-text">${escapeHtml(truncate(message.content || "", 4000))}</div>
+            ${tools}
+          </div>`;
+        })
+        .join("");
+      replayLog.scrollTop = replayLog.scrollHeight;
+    } catch (err) {
+      replayLog.innerHTML = `<div class="small">не удалось загрузить сессию: ${escapeHtml(String(err.message || err))}</div>`;
+    }
+  }
+
+  function drawSparkline(canvas, points) {
+    if (!canvas) return;
+    const width = Math.max(160, canvas.clientWidth || 300);
+    const height = 54;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    const c = canvas.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, width, height);
+    c.strokeStyle = "rgba(126,231,255,0.18)";
+    c.beginPath();
+    c.moveTo(0, height - 1);
+    c.lineTo(width, height - 1);
+    c.stroke();
+    const values = points.map((point) => Number(point.count) || 0);
+    const max = Math.max(1, ...values);
+    const step = width / Math.max(1, values.length - 1);
+    c.beginPath();
+    values.forEach((value, index) => {
+      const x = index * step;
+      const y = height - 5 - (value / max) * (height - 12);
+      if (index === 0) c.moveTo(x, y);
+      else c.lineTo(x, y);
+    });
+    c.strokeStyle = "#7ee7ff";
+    c.lineWidth = 1.8;
+    c.stroke();
+    c.lineTo(width, height - 1);
+    c.lineTo(0, height - 1);
+    c.closePath();
+    c.fillStyle = "rgba(126,231,255,0.08)";
+    c.fill();
+  }
+
+  async function loadHistory(id) {
+    const body = document.getElementById("det-body");
+    if (!body) return;
+    body.innerHTML = `<div class="det-sec"><div class="small">загрузка истории…</div></div>`;
+    try {
+      const [eventsResponse, seriesResponse] = await Promise.all([
+        fetch(`/api/history?node_id=${encodeURIComponent(id)}&limit=50`, { cache: "no-store" }),
+        fetch(`/api/history/series?node_id=${encodeURIComponent(id)}&hours=24`, { cache: "no-store" }),
+      ]);
+      const eventsData = await eventsResponse.json();
+      const seriesData = await seriesResponse.json();
+      if (state.selected !== id || state.detailTab !== "history") return;
+      const events = eventsData.events || [];
+      const points = seriesData.points || [];
+      body.innerHTML = `<div class="det-sec">
+        <h3>Изменения за 24 часа</h3>
+        <canvas id="history-sparkline" class="sparkline"></canvas>
+        <div class="history-list">${
+          events.length
+            ? events
+                .map(
+                  (event) => `<div class="history-row"><time>${escapeHtml(formatEventTime(event.ts))}</time><b>${escapeHtml(event.event || "")}</b><span>${escapeHtml(event.detail || "")}</span></div>`
+                )
+                .join("")
+            : `<div class="small">изменений пока нет.</div>`
+        }</div>
+      </div>`;
+      drawSparkline(document.getElementById("history-sparkline"), points);
+    } catch (err) {
+      body.innerHTML = `<div class="det-sec"><div class="small">не удалось загрузить историю: ${escapeHtml(String(err.message || err))}</div></div>`;
+    }
+  }
+
+  if (replayClose) replayClose.addEventListener("click", closeReplay);
+
   if (btnOps) btnOps.addEventListener("click", openOps);
   if (opsClose) opsClose.addEventListener("click", closeOps);
   if (opsRefresh) opsRefresh.addEventListener("click", refreshOps);
@@ -2849,6 +3001,7 @@
       state.detailTab = button.dataset.detailTab;
       activateDetailTab(state.detailTab);
       if (state.detailTab === "wiki") loadWiki(state.selected);
+      else if (state.detailTab === "history") loadHistory(state.selected);
       else loadDetails(state.selected);
     });
   }
@@ -3385,6 +3538,7 @@
       closeKnowledgeSearch();
       closeProcess();
       closeOps();
+      closeReplay();
       closePalette();
       closeDetails();
       closeAsk();
@@ -3865,6 +4019,7 @@
     })),
     openOps,
     openProcess,
+    openReplay,
     openKnowledgeSearch,
   };
 

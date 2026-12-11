@@ -2,7 +2,7 @@
 
 **Живая карта агентской фермы.** Узлы — агенты, харнесы, сессии, провайдеры, модели, сервисы, данные и заметки. Связи — кто кого породил, кто чем пользуется, что где крутится. Всё в реальном времени.
 
-> Статус: **v0.9 · этап 5 (MVP)** — инспектор процессов, живые логи, Operations wall, аудит и политика действий (по умолчанию read-only). Дальше — этап 6 (история, алерты, упаковка).
+> Статус: **v0.10 · этап 6 (MVP)** — история изменений, sparklines, реплей Hermes-сессий. Остальное: алерты, мультимашина, i18n, упаковка, demo.
 
 ---
 
@@ -19,7 +19,7 @@
 
 **NekoScope** — граф **фактического** состояния: коллекторы сами находят Hermes-профили, их сессии, локальные LLM-серверы, systemd-юниты и связывают это в одну карту. Ты не рисуешь реальность — ты её видишь, и можешь дополнять своими заметками и задачами.
 
-## Что уже работает (v0.9)
+## Что уже работает (v0.10)
 
 - [x] Графовая БД **Kuzu** (embedded, Cypher, columnar) вместо SQLite
 - [x] Коллекторы: машина, systemd-юниты, Hermes-профили + сессии, llama.cpp-серверы + модели
@@ -42,6 +42,8 @@
 - [x] **Process Inspector**: вкладки Обзор / Логи / Сессии / Связи / Заметки; метрики `/proc`, cmdline, wiki-заметка
 - [x] **Живые логи**: journalctl по юниту/PID, фильтр, пауза, скачивание; read-only
 - [x] **Действия с политикой**: read-only по умолчанию, safe/full + `allow_units`, подтверждение, аудит JSONL и API `/api/audit`
+- [x] **История изменений**: SQLite-журнал created/status/summary, вкладка «История» с sparkline за 24 часа
+- [x] **Реплей сессии**: сообщения Hermes из `state.db` (user/assistant/tool), токены, инструменты; read-only
 - [x] **Копилот знает даты**: локальное время, начало/последняя активность сессий, список «сегодня»; протухшие `active` → `idle`
 - [x] **Настройки ⚙**, TOML-конфиг, секреты только по env-имени
 - [x] **MCP-сервер** `nekoscope-mcp` — read-only инструменты
@@ -55,9 +57,9 @@
 - **Этап 3 — Знания и вики:** закрыт в v0.7.0: вики, группы, задачи, источники, FTS + семантический поиск, мультивыделение, «База», фильтры по датам.
 - **Этап 4 — Измерения и 3D:** MVP в v0.8.0: 8 измерений, раскладки force/radial/layered/time, 3D-орбита и LOD, deep links, сохранение камеры в видах. Отдельный редактор измерений и магнитные анкоры — в следующих итерациях.
 - **Этап 5 — Процессы и действия:** MVP в v0.9.0: Operations wall, Process Inspector, живые логи, политика действий + аудит. MCP действий и Telegram-алерты — в следующих итерациях.
-- **Этап 6 — История и продукт:** следующий: таймлайн/реплей, алерты, мультимашина, RU/EN, упаковка, demo-режим.
+- **Этап 6 — История и продукт:** MVP в v0.10.0: журнал изменений, sparklines, реплей сессий. Осталось: алерты, мультимашина, i18n, demo-режим, упаковка.
 
-Подробности: [docs/SPEC.md](docs/SPEC.md) · [docs/views-and-dimensions.md](docs/views-and-dimensions.md) · [docs/dimensions-and-3d.md](docs/dimensions-and-3d.md) · [docs/processes-and-actions.md](docs/processes-and-actions.md) · [docs/settings.md](docs/settings.md) · [docs/DECISIONS.md](docs/DECISIONS.md) · [docs/ai-integration.md](docs/ai-integration.md).
+Подробности: [docs/SPEC.md](docs/SPEC.md) · [docs/views-and-dimensions.md](docs/views-and-dimensions.md) · [docs/dimensions-and-3d.md](docs/dimensions-and-3d.md) · [docs/processes-and-actions.md](docs/processes-and-actions.md) · [docs/history-and-replay.md](docs/history-and-replay.md) · [docs/settings.md](docs/settings.md) · [docs/DECISIONS.md](docs/DECISIONS.md) · [docs/ai-integration.md](docs/ai-integration.md).
 
 ## Быстрый старт
 

@@ -169,6 +169,16 @@ def process_logs(pid: int, lines: int = 100, contains: str = "") -> str:
     return _j(data)
 
 
+@server.tool(description="История изменений сущности (создание/статус/описание), read-only.")
+def entity_history(node_id: str, limit: int = 50) -> str:
+    return _j(_api("/api/history", params={"node_id": node_id, "limit": max(1, min(int(limit), 500))}))
+
+
+@server.tool(description="Реплей сообщений Hermes-сессии по entity_id (read-only).")
+def session_replay(entity_id: str, limit: int = 100) -> str:
+    return _j(_api("/api/session-replay", params={"entity_id": entity_id, "limit": max(1, min(int(limit), 500))}))
+
+
 @server.tool(description="Спросить локальную ИИ-модель Neko о состоянии системы (анализ, без изменений).")
 def ask_local_ai(question: str) -> str:
     response = httpx.post(

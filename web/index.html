@@ -95,6 +95,7 @@
         </header>
         <div class="detail-tabs" id="detail-tabs">
           <button data-detail-tab="info" class="active">Свойства</button>
+          <button data-detail-tab="history">История</button>
           <button data-detail-tab="wiki">Вики</button>
         </div>
         <div id="det-body" class="panel-body"></div>
@@ -293,6 +294,19 @@
         </div>
       </div>
 
+      <div id="replay-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="replay-title">
+        <div class="modal-card replay-card">
+          <header class="modal-head">
+            <div>
+              <span class="chip accent-chip">session replay</span>
+              <h2 id="replay-title">Сессия</h2>
+            </div>
+            <button id="replay-close" class="icon" title="Закрыть">×</button>
+          </header>
+          <div id="replay-meta" class="small"></div>
+          <div id="replay-log" class="replay-log"></div>
+        </div>
+      </div>
       <div id="palette" class="palette hidden">
         <div class="palette-box">
           <input id="palette-input" type="text" placeholder="Узел, вид или команда…" autocomplete="off" spellcheck="false">
