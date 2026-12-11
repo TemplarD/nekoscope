@@ -51,6 +51,9 @@
           </div>
           <div class="db-actions">
             <span id="db-count" class="small"></span>
+            <button id="db-knowledge" class="ghost">⌕ Знания</button>
+            <button id="db-task" class="ghost">＋ Задача</button>
+            <button id="db-source" class="ghost">＋ Источник</button>
             <button id="db-list-toggle" class="ghost">Список</button>
             <button id="db-group" class="accent" disabled>＋ Группа</button>
           </div>
@@ -137,6 +140,103 @@
             <button id="group-cancel" class="ghost">Отмена</button>
             <button id="group-submit" class="accent">Создать</button>
           </div>
+        </div>
+      </div>
+
+      <div id="task-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="task-title">
+        <div class="modal-card">
+          <header class="modal-head">
+            <h2 id="task-title">Новая задача</h2>
+            <button id="task-close" class="icon" title="Закрыть">×</button>
+          </header>
+          <label class="field">Название
+            <input id="task-name" maxlength="160" placeholder="что нужно сделать" autocomplete="off">
+          </label>
+          <label class="field">Описание
+            <textarea id="task-desc" rows="3" maxlength="4000" placeholder="детали, критерии готовности…"></textarea>
+          </label>
+          <div class="field-row">
+            <label class="field">Статус
+              <select id="task-status">
+                <option value="todo">todo</option>
+                <option value="doing">doing</option>
+                <option value="done">done</option>
+                <option value="blocked">blocked</option>
+              </select>
+            </label>
+            <label class="field">Приоритет
+              <select id="task-priority">
+                <option value="low">low</option>
+                <option value="normal">normal</option>
+                <option value="high">high</option>
+                <option value="critical">critical</option>
+              </select>
+            </label>
+            <label class="field">Срок
+              <input id="task-due" type="date">
+            </label>
+          </div>
+          <label class="field">Теги
+            <input id="task-tags" placeholder="ops, llm" autocomplete="off">
+          </label>
+          <label class="field">Связи
+            <input id="task-target-filter" placeholder="фильтр по имени или типу…" autocomplete="off">
+          </label>
+          <div id="task-targets" class="group-members"></div>
+          <div id="task-error" class="form-error"></div>
+          <div class="modal-actions">
+            <button id="task-delete" class="ghost danger hidden">Удалить задачу</button>
+            <button id="task-cancel" class="ghost">Отмена</button>
+            <button id="task-submit" class="accent">Создать</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="ds-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ds-title">
+        <div class="modal-card">
+          <header class="modal-head">
+            <h2 id="ds-title">Новый источник</h2>
+            <button id="ds-close" class="icon" title="Закрыть">×</button>
+          </header>
+          <label class="field">Название
+            <input id="ds-name" maxlength="120" placeholder="например, дамп задач" autocomplete="off">
+          </label>
+          <div class="field-row">
+            <label class="field">Тип
+              <select id="ds-type">
+                <option value="url">url</option>
+                <option value="file">file</option>
+                <option value="api">api</option>
+              </select>
+            </label>
+            <label class="field">Теги
+              <input id="ds-tags" placeholder="data, export" autocomplete="off">
+            </label>
+          </div>
+          <label class="field">Адрес или путь
+            <input id="ds-target" maxlength="2000" placeholder="https://… или /path/to/file" autocomplete="off">
+          </label>
+          <div id="ds-error" class="form-error"></div>
+          <div class="modal-actions">
+            <button id="ds-delete" class="ghost danger hidden">Удалить источник</button>
+            <button id="ds-check" class="ghost hidden">Проверить</button>
+            <button id="ds-cancel" class="ghost">Отмена</button>
+            <button id="ds-submit" class="accent">Создать</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="knowledge-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="knowledge-title">
+        <div class="modal-card knowledge-card">
+          <header class="modal-head">
+            <h2 id="knowledge-title">Поиск по знаниям</h2>
+            <button id="knowledge-close" class="icon" title="Закрыть">×</button>
+          </header>
+          <label class="field">Запрос
+            <input id="knowledge-input" placeholder="qwen4vk, ночная смена, решение…" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="knowledge-mode"><input id="knowledge-semantic" type="checkbox"> смысловой поиск через локальные embeddings</label>
+          <div id="knowledge-results" class="knowledge-results"></div>
         </div>
       </div>
 

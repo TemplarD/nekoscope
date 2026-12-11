@@ -77,6 +77,33 @@
   const dbCheckAll = document.getElementById("db-check-all");
   const modeMap = document.getElementById("mode-map");
   const modeDb = document.getElementById("mode-db");
+  const taskModal = document.getElementById("task-modal");
+  const taskTitle = document.getElementById("task-title");
+  const taskName = document.getElementById("task-name");
+  const taskDesc = document.getElementById("task-desc");
+  const taskStatus = document.getElementById("task-status");
+  const taskPriority = document.getElementById("task-priority");
+  const taskDue = document.getElementById("task-due");
+  const taskTags = document.getElementById("task-tags");
+  const taskTargetFilter = document.getElementById("task-target-filter");
+  const taskTargets = document.getElementById("task-targets");
+  const taskError = document.getElementById("task-error");
+  const taskSubmit = document.getElementById("task-submit");
+  const taskDelete = document.getElementById("task-delete");
+  const dsModal = document.getElementById("ds-modal");
+  const dsTitle = document.getElementById("ds-title");
+  const dsName = document.getElementById("ds-name");
+  const dsType = document.getElementById("ds-type");
+  const dsTarget = document.getElementById("ds-target");
+  const dsTags = document.getElementById("ds-tags");
+  const dsError = document.getElementById("ds-error");
+  const dsSubmit = document.getElementById("ds-submit");
+  const dsDelete = document.getElementById("ds-delete");
+  const dsCheck = document.getElementById("ds-check");
+  const knowledgeModal = document.getElementById("knowledge-modal");
+  const knowledgeInput = document.getElementById("knowledge-input");
+  const knowledgeResults = document.getElementById("knowledge-results");
+  const knowledgeSemantic = document.getElementById("knowledge-semantic");
 
   const state = {
     rawNodes: new Map(),
@@ -107,6 +134,9 @@
     mode: "map",
     dbFilters: { q: "", kind: "", status: "", since: "", until: "" },
     dbListMode: false,
+    taskEditing: null,
+    dsEditing: null,
+    knowledgeTimer: null,
     hover: null,
     query: "",
     view: { x: 0, y: 0, k: 1 },
@@ -1055,6 +1085,7 @@
       <div class="det-sec"><h3>Состав (${nodes.length})</h3><div class="links">${nodeRows}</div></div>
       <div class="det-sec"><div class="det-actions">
         <button id="multi-group" class="accent">＋ В группу (${nodes.length})</button>
+        <button id="multi-task" class="ghost">＋ Задачу (${nodes.length})</button>
         <button id="multi-clear" class="ghost">Снять выделение</button>
         <button id="multi-copy" class="ghost">Копировать id</button>
       </div></div>
@@ -1065,6 +1096,8 @@
     });
     const groupButton = body.querySelector("#multi-group");
     if (groupButton) groupButton.addEventListener("click", () => openGroupModal(ids));
+    const taskButton = body.querySelector("#multi-task");
+    if (taskButton) taskButton.addEventListener("click", () => openTaskModal(ids));
     const clearButton = body.querySelector("#multi-clear");
     if (clearButton) clearButton.addEventListener("click", clearMultiSelection);
     const copyButton = body.querySelector("#multi-copy");
@@ -1254,6 +1287,7 @@
         `<div class="det-sec"><div class="det-actions">
           <button id="group-edit" class="ghost">Участники и настройки</button>
           <button id="group-open-wiki" class="accent">Вики группы</button>
+          <button id="group-task" class="ghost">＋ Задачу</button>
           <button id="group-remove" class="ghost danger">Удалить</button>
         </div></div>`
       );
@@ -1267,15 +1301,59 @@
           loadWiki(id);
         });
       }
+      const taskButton = body.querySelector("#group-task");
+      if (taskButton) taskButton.addEventListener("click", () => openTaskModal([id]));
       const removeButton = body.querySelector("#group-remove");
       if (removeButton) removeButton.addEventListener("click", () => deleteGroupById(id));
+    } else if (node.kind === "task") {
+      const done = node.status === "done";
+      body.insertAdjacentHTML(
+        "beforeend",
+        `<div class="det-sec"><div class="det-actions">
+          <button id="task-toggle" class="accent">${done ? "Вернуть в todo" : "Выполнено"}</button>
+          <button id="task-edit" class="ghost">Изменить</button>
+          <button id="task-wiki" class="ghost">Вики задачи</button>
+          <button id="task-remove" class="ghost danger">Удалить</button>
+        </div></div>`
+      );
+      body.querySelector("#task-toggle")?.addEventListener("click", () => toggleTaskDone(id, !done));
+      body.querySelector("#task-edit")?.addEventListener("click", () => openTaskModal(null, id));
+      body.querySelector("#task-wiki")?.addEventListener("click", () => {
+        state.detailTab = "wiki";
+        activateDetailTab("wiki");
+        loadWiki(id);
+      });
+      body.querySelector("#task-remove")?.addEventListener("click", () => deleteTaskById(id));
+    } else if (node.kind === "datasource") {
+      body.insertAdjacentHTML(
+        "beforeend",
+        `<div class="det-sec"><div class="det-actions">
+          <button id="source-check" class="accent">Проверить</button>
+          <button id="source-edit" class="ghost">Изменить</button>
+          <button id="source-wiki" class="ghost">Вики источника</button>
+          <button id="source-remove" class="ghost danger">Удалить</button>
+        </div></div>`
+      );
+      body.querySelector("#source-check")?.addEventListener("click", () => checkDatasource(id));
+      body.querySelector("#source-edit")?.addEventListener("click", () => openDatasourceModal(id));
+      body.querySelector("#source-wiki")?.addEventListener("click", () => {
+        state.detailTab = "wiki";
+        activateDetailTab("wiki");
+        loadWiki(id);
+      });
+      body.querySelector("#source-remove")?.addEventListener("click", () => deleteDatasourceById(id));
     } else {
       body.insertAdjacentHTML(
         "beforeend",
-        `<div class="det-sec"><div class="det-actions"><button id="group-add" class="ghost">＋ В группу</button></div></div>`
+        `<div class="det-sec"><div class="det-actions">
+          <button id="group-add" class="ghost">＋ В группу</button>
+          <button id="task-add" class="ghost">＋ Задачу</button>
+        </div></div>`
       );
       const addButton = body.querySelector("#group-add");
       if (addButton) addButton.addEventListener("click", () => openGroupModal(id));
+      const taskButton = body.querySelector("#task-add");
+      if (taskButton) taskButton.addEventListener("click", () => openTaskModal([id]));
     }
   }
 
@@ -1420,6 +1498,23 @@
     return snapshot;
   }
 
+  async function refreshAndSelect(id) {
+    await refreshGraphNow();
+    if (state.nodes.has(id)) {
+      selectNode(id);
+      focusNode(id);
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await refreshGraphNow();
+    if (state.nodes.has(id)) {
+      selectNode(id);
+      focusNode(id);
+      return true;
+    }
+    return false;
+  }
+
   function renderGroupMemberOptions(selectedIds) {
     const nodes = [...state.rawNodes.values()]
       .filter((node) => node.kind !== "group")
@@ -1546,15 +1641,387 @@
         if (!response.ok) throw new Error(await response.text());
         const group = await response.json();
         closeGroupModal();
-        await refreshGraphNow();
-        if (state.nodes.has(group.id)) {
-          selectNode(group.id);
-          focusNode(group.id);
-        }
+        await refreshAndSelect(group.id);
       } catch (error) {
         groupError.textContent = "не удалось: " + error.message;
       } finally {
         groupSubmit.disabled = false;
+      }
+    });
+  }
+
+  function renderTaskTargetOptions(selectedIds) {
+    const nodes = [...state.rawNodes.values()]
+      .filter((node) => node.kind !== "task")
+      .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    taskTargets.innerHTML = nodes.length
+      ? nodes
+          .map((node) => {
+            const search = `${node.name} ${kindLabel(node.kind)} ${node.id}`.toLowerCase();
+            return `<label class="group-member" data-task-target data-search="${escapeHtml(search)}">
+              <input type="checkbox" value="${escapeHtml(node.id)}" ${selectedIds.has(node.id) ? "checked" : ""}>
+              <span class="dot ${statusClass(node.status)}"></span>
+              <span class="group-member-name">${escapeHtml(node.name)}</span>
+              <small>${escapeHtml(kindLabel(node.kind))}</small>
+            </label>`;
+          })
+          .join("")
+      : `<div class="small">пока нет сущностей для связи</div>`;
+  }
+
+  async function openTaskModal(preselectIds, taskId = null) {
+    state.taskEditing = taskId;
+    taskError.textContent = "";
+    taskTargetFilter.value = "";
+    let task = null;
+    if (taskId) {
+      try {
+        const response = await fetch("/api/tasks", { cache: "no-store" });
+        if (!response.ok) throw new Error(response.status);
+        const data = await response.json();
+        task = (data.tasks || []).find((item) => item.id === taskId) || null;
+      } catch (error) {
+        flashHint("не удалось загрузить задачу");
+        return;
+      }
+      if (!task) {
+        flashHint("задача не найдена");
+        return;
+      }
+    }
+    const preselect = Array.isArray(preselectIds)
+      ? preselectIds
+      : preselectIds
+        ? [preselectIds]
+        : [];
+    const selected = new Set(task ? task.targets.map((item) => item.id) : preselect);
+    taskTitle.textContent = task ? "Задача" : "Новая задача";
+    taskSubmit.textContent = task ? "Сохранить" : "Создать";
+    taskDelete.classList.toggle("hidden", !task);
+    taskName.value = task ? task.name : "";
+    taskDesc.value = task ? task.props?.description || "" : "";
+    taskStatus.value = task ? task.status : "todo";
+    taskPriority.value = task ? task.priority || "normal" : "normal";
+    taskDue.value = task ? task.due || "" : "";
+    taskTags.value =
+      task && Array.isArray(task.props?.tags) ? task.props.tags.join(", ") : "";
+    renderTaskTargetOptions(selected);
+    taskModal.classList.remove("hidden");
+    setTimeout(() => taskName.focus(), 30);
+  }
+
+  function closeTaskModal() {
+    if (taskModal) taskModal.classList.add("hidden");
+    state.taskEditing = null;
+    if (taskError) taskError.textContent = "";
+  }
+
+  async function submitTask() {
+    const title = taskName.value.trim();
+    if (!title) {
+      taskError.textContent = "нужно название задачи";
+      return;
+    }
+    const targets = [...taskTargets.querySelectorAll("input[type=checkbox]:checked")].map(
+      (input) => input.value
+    );
+    const payload = {
+      title,
+      description: taskDesc.value,
+      status: taskStatus.value,
+      priority: taskPriority.value,
+      due: taskDue.value,
+      targets,
+      tags: taskTags.value
+        .split(",")
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    };
+    taskSubmit.disabled = true;
+    try {
+      const editing = state.taskEditing;
+      const response = await fetch(editing ? `/api/tasks/${encodeURIComponent(editing)}` : "/api/tasks", {
+        method: editing ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      const task = await response.json();
+      closeTaskModal();
+      await refreshAndSelect(task.id);
+    } catch (error) {
+      taskError.textContent = "не удалось: " + error.message;
+    } finally {
+      taskSubmit.disabled = false;
+    }
+  }
+
+  async function deleteTaskById(taskId) {
+    if (!taskId) return false;
+    if (!window.confirm("Удалить задачу?")) return false;
+    try {
+      const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(response.status);
+      closeTaskModal();
+      if (state.selected === taskId) closeDetails();
+      await refreshGraphNow();
+      flashHint("задача удалена");
+      return true;
+    } catch (error) {
+      flashHint("не удалось удалить задачу");
+      return false;
+    }
+  }
+
+  async function toggleTaskDone(taskId, done) {
+    try {
+      const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: done ? "done" : "todo" }),
+      });
+      if (!response.ok) throw new Error(response.status);
+      await refreshAndSelect(taskId);
+      flashHint(done ? "задача выполнена" : "задача возвращена в todo");
+    } catch (error) {
+      flashHint("не удалось изменить задачу");
+    }
+  }
+
+  async function openDatasourceModal(sourceId = null) {
+    state.dsEditing = sourceId;
+    dsError.textContent = "";
+    let source = null;
+    if (sourceId) {
+      try {
+        const response = await fetch("/api/datasources", { cache: "no-store" });
+        if (!response.ok) throw new Error(response.status);
+        const data = await response.json();
+        source = (data.datasources || []).find((item) => item.id === sourceId) || null;
+      } catch (error) {
+        flashHint("не удалось загрузить источник");
+        return;
+      }
+      if (!source) {
+        flashHint("источник не найден");
+        return;
+      }
+    }
+    dsTitle.textContent = source ? "Источник" : "Новый источник";
+    dsSubmit.textContent = source ? "Сохранить" : "Создать";
+    dsDelete.classList.toggle("hidden", !source);
+    dsCheck.classList.toggle("hidden", !source);
+    dsName.value = source ? source.name : "";
+    dsType.value = source ? source.type || "url" : "url";
+    dsTarget.value = source ? source.target || "" : "";
+    dsTags.value =
+      source && Array.isArray(source.props?.tags) ? source.props.tags.join(", ") : "";
+    dsModal.classList.remove("hidden");
+    setTimeout(() => dsName.focus(), 30);
+  }
+
+  function closeDatasourceModal() {
+    if (dsModal) dsModal.classList.add("hidden");
+    state.dsEditing = null;
+    if (dsError) dsError.textContent = "";
+  }
+
+  async function submitDatasource() {
+    const name = dsName.value.trim();
+    const target = dsTarget.value.trim();
+    if (!name || !target) {
+      dsError.textContent = "нужны имя и адрес/путь";
+      return;
+    }
+    const payload = {
+      name,
+      source_type: dsType.value,
+      target,
+      tags: dsTags.value
+        .split(",")
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    };
+    dsSubmit.disabled = true;
+    try {
+      const editing = state.dsEditing;
+      const response = await fetch(
+        editing ? `/api/datasources/${encodeURIComponent(editing)}` : "/api/datasources",
+        {
+          method: editing ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (!response.ok) throw new Error(await response.text());
+      const source = await response.json();
+      closeDatasourceModal();
+      await refreshAndSelect(source.id);
+    } catch (error) {
+      dsError.textContent = "не удалось: " + error.message;
+    } finally {
+      dsSubmit.disabled = false;
+    }
+  }
+
+  async function checkDatasource(sourceId) {
+    if (!sourceId) return;
+    dsCheck.disabled = true;
+    try {
+      const response = await fetch(`/api/datasources/${encodeURIComponent(sourceId)}/check`, {
+        method: "POST",
+      });
+      if (!response.ok) throw new Error(response.status);
+      await refreshAndSelect(sourceId);
+      flashHint("источник проверен");
+    } catch (error) {
+      flashHint("проверка не удалась");
+    } finally {
+      dsCheck.disabled = false;
+    }
+  }
+
+  async function deleteDatasourceById(sourceId) {
+    if (!sourceId) return false;
+    if (!window.confirm("Удалить источник?")) return false;
+    try {
+      const response = await fetch(`/api/datasources/${encodeURIComponent(sourceId)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) throw new Error(response.status);
+      closeDatasourceModal();
+      if (state.selected === sourceId) closeDetails();
+      await refreshGraphNow();
+      flashHint("источник удалён");
+      return true;
+    } catch (error) {
+      flashHint("не удалось удалить источник");
+      return false;
+    }
+  }
+
+  function openKnowledgeSearch(initialQuery = "") {
+    knowledgeModal.classList.remove("hidden");
+    knowledgeInput.value = initialQuery;
+    knowledgeResults.innerHTML = `<div class="small">введи запрос — поиск идёт по markdown-vault и сущностям</div>`;
+    setTimeout(() => knowledgeInput.focus(), 30);
+    if (initialQuery.trim()) runKnowledgeSearch(initialQuery);
+  }
+
+  function closeKnowledgeSearch() {
+    knowledgeModal.classList.add("hidden");
+  }
+
+  async function runKnowledgeSearch(query) {
+    const text = query.trim();
+    if (text.length < 2) {
+      knowledgeResults.innerHTML = `<div class="small">минимум 2 символа</div>`;
+      return;
+    }
+    knowledgeResults.innerHTML = `<div class="small">ищу…</div>`;
+    try {
+      const response = await fetch(`/api/search?q=${encodeURIComponent(text)}&limit=20&semantic=${
+        knowledgeSemantic && knowledgeSemantic.checked ? "1" : "0"
+      }`, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(response.status);
+      const data = await response.json();
+      const entities = data.entities || [];
+      const pages = data.results || [];
+      if (!entities.length && !pages.length) {
+        knowledgeResults.innerHTML = `<div class="small">ничего не найдено</div>`;
+        return;
+      }
+      const entityHtml = entities
+        .map(
+          (item) => `<div class="knowledge-item" data-knowledge-entity="${escapeHtml(item.id)}">
+            <div class="k-title">${escapeHtml(item.name)}</div>
+            <div class="k-path">${escapeHtml(item.id)}</div>
+          </div>`
+        )
+        .join("");
+      const pageHtml = pages
+        .map((item) => {
+          const snippet = escapeHtml(item.snippet || "")
+            .replace(/&lt;b&gt;/g, "<b>")
+            .replace(/&lt;\/b&gt;/g, "</b>");
+          return `<div class="knowledge-item" data-knowledge-page="${escapeHtml(
+            item.relative_path
+          )}" data-wiki-entity="${escapeHtml(item.entity_id || "")}">
+            <div class="k-title">${escapeHtml(item.title || item.relative_path)}</div>
+            <div class="k-path">${escapeHtml(item.relative_path)}</div>
+            <div class="k-snippet">${snippet}</div>
+          </div>`;
+        })
+        .join("");
+      knowledgeResults.innerHTML =
+        (entities.length ? `<div class="small">сущности</div>${entityHtml}` : "") +
+        (pages.length ? `<div class="small">страницы vault</div>${pageHtml}` : "");
+      knowledgeResults.querySelectorAll("[data-knowledge-entity]").forEach((item) => {
+        item.addEventListener("click", () => {
+          const entityId = item.dataset.knowledgeEntity;
+          closeKnowledgeSearch();
+          if (entityId && state.rawNodes.has(entityId)) openWikiTarget(entityId);
+          else flashHint("сущность не найдена в графе");
+        });
+      });
+      knowledgeResults.querySelectorAll("[data-knowledge-page]").forEach((item) => {
+        item.addEventListener("click", () => {
+          if (item.dataset.wikiEntity) {
+            closeKnowledgeSearch();
+            openWikiTarget(item.dataset.wikiEntity);
+          } else {
+            flashHint("страница вне графа: " + item.dataset.knowledgePage);
+          }
+        });
+      });
+    } catch (error) {
+      knowledgeResults.innerHTML = `<div class="small">ошибка поиска: ${escapeHtml(String(error))}</div>`;
+    }
+  }
+
+  if (taskModal) {
+    document.getElementById("task-close").addEventListener("click", closeTaskModal);
+    document.getElementById("task-cancel").addEventListener("click", closeTaskModal);
+    taskModal.addEventListener("click", (ev) => {
+      if (ev.target === taskModal) closeTaskModal();
+    });
+    taskTargetFilter.addEventListener("input", () => {
+      const needle = taskTargetFilter.value.trim().toLowerCase();
+      taskTargets.querySelectorAll("[data-task-target]").forEach((option) => {
+        option.classList.toggle("hidden", Boolean(needle) && !option.dataset.search.includes(needle));
+      });
+    });
+    taskDelete.addEventListener("click", () => deleteTaskById(state.taskEditing));
+    taskSubmit.addEventListener("click", submitTask);
+  }
+
+  if (dsModal) {
+    document.getElementById("ds-close").addEventListener("click", closeDatasourceModal);
+    document.getElementById("ds-cancel").addEventListener("click", closeDatasourceModal);
+    dsModal.addEventListener("click", (ev) => {
+      if (ev.target === dsModal) closeDatasourceModal();
+    });
+    dsDelete.addEventListener("click", () => deleteDatasourceById(state.dsEditing));
+    dsCheck.addEventListener("click", () => checkDatasource(state.dsEditing));
+    dsSubmit.addEventListener("click", submitDatasource);
+  }
+
+  if (knowledgeModal) {
+    document.getElementById("knowledge-close").addEventListener("click", closeKnowledgeSearch);
+    knowledgeModal.addEventListener("click", (ev) => {
+      if (ev.target === knowledgeModal) closeKnowledgeSearch();
+    });
+    knowledgeInput.addEventListener("input", () => {
+      clearTimeout(state.knowledgeTimer);
+      const value = knowledgeInput.value;
+      state.knowledgeTimer = setTimeout(() => runKnowledgeSearch(value), 260);
+    });
+    knowledgeInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        clearTimeout(state.knowledgeTimer);
+        runKnowledgeSearch(knowledgeInput.value);
       }
     });
   }
@@ -1892,6 +2359,18 @@
       openGroupModal([...state.multiSelected]);
     });
   }
+  const dbTask = document.getElementById("db-task");
+  if (dbTask) {
+    dbTask.addEventListener("click", () => openTaskModal([...state.multiSelected]));
+  }
+  const dbSource = document.getElementById("db-source");
+  if (dbSource) {
+    dbSource.addEventListener("click", () => openDatasourceModal());
+  }
+  const dbKnowledge = document.getElementById("db-knowledge");
+  if (dbKnowledge) {
+    dbKnowledge.addEventListener("click", () => openKnowledgeSearch());
+  }
 
   function renderStats() {
     const nodes = [...state.rawNodes.values()];
@@ -2106,6 +2585,11 @@
   document.addEventListener("keydown", (ev) => {
     const tag = (ev.target.tagName || "").toLowerCase();
     const typing = tag === "input" || tag === "textarea" || ev.target.isContentEditable;
+    if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === "f") {
+      ev.preventDefault();
+      openKnowledgeSearch();
+      return;
+    }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
       if (palette && !palette.classList.contains("hidden")) closePalette();
@@ -2114,6 +2598,9 @@
     }
     if (ev.key === "Escape") {
       closeGroupModal();
+      closeTaskModal();
+      closeDatasourceModal();
+      closeKnowledgeSearch();
       closePalette();
       closeDetails();
       closeAsk();
@@ -2321,6 +2808,8 @@
       { label: "Сохранить текущий вид", hint: "💾", action: saveViewPrompt },
       { label: "Обновить граф", hint: "↻", action: fetchGraph },
       { label: "Спросить Neko", hint: "✦", action: () => document.getElementById("btn-ask")?.click() },
+      { label: "Поиск по знаниям", hint: "Ctrl+Shift+F", action: () => openKnowledgeSearch() },
+      { label: "База: активные сессии", hint: "вид", action: () => applyViewById("default-active-sessions") },
     ];
   }
 
@@ -2480,6 +2969,15 @@
     saveView,
     refreshViews,
     applyViewById,
+    selectNode,
+    toggleMultiSelection,
+    setMultiSelection: (ids) => {
+      state.multiSelected = new Set(ids);
+      applyMultiSelection();
+    },
+    getMultiSelected: () => [...state.multiSelected],
+    setMode,
+    openKnowledgeSearch,
   };
 
   // ---------- boot ----------

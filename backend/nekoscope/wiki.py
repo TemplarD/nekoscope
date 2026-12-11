@@ -41,9 +41,13 @@ class WikiStore:
         self.root = Path(vault_path).expanduser()
 
     def entity_path(self, entity_id: str, kind: str) -> Path:
+        short = entity_id.split(":", 1)[1] if ":" in entity_id else entity_id
         if kind == "group":
-            short = entity_id.split(":", 1)[1] if ":" in entity_id else entity_id
             return self.root / "groups" / f"{slugify(short)}.md"
+        if kind == "task":
+            return self.root / "tasks" / f"{slugify(short)}.md"
+        if kind == "datasource":
+            return self.root / "datasources" / f"{slugify(short)}.md"
         return self.root / "nodes" / slugify(kind) / f"{slugify(entity_id)}.md"
 
     @staticmethod

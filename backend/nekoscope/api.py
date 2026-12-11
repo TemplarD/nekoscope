@@ -18,10 +18,13 @@ from . import config
 from .bus import LiveBus
 from .collectors import collect_all
 from .copilot import ask_copilot
+from .datasources import DatasourceService
 from .db import GraphDB
 from .groups import GroupService
 from .models import Edge, Node
 from .query import query_snapshot
+from .search import SearchIndex
+from .tasks import TaskService
 from .settings import (
     EndpointSettings,
     Settings,
@@ -69,6 +72,40 @@ class GroupPatch(BaseModel):
     tags: list[str] | None = None
 
 
+class TaskPayload(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=4000)
+    status: str = "todo"
+    priority: str = "normal"
+    due: str = Field(default="", max_length=40)
+    targets: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+
+
+class TaskPatch(BaseModel):
+    title: str | None = Field(default=None, max_length=160)
+    description: str | None = Field(default=None, max_length=4000)
+    status: str | None = None
+    priority: str | None = None
+    due: str | None = Field(default=None, max_length=40)
+    targets: list[str] | None = None
+    tags: list[str] | None = None
+
+
+class DatasourcePayload(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    source_type: str = "url"
+    target: str = Field(min_length=1, max_length=2000)
+    tags: list[str] = Field(default_factory=list)
+
+
+class DatasourcePatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    source_type: str | None = None
+    target: str | None = Field(default=None, max_length=2000)
+    tags: list[str] | None = None
+
+
 def create_app(
     db_path: str | Path | None = None,
     enable_collectors: bool = True,
@@ -86,6 +123,8 @@ def create_app(
     views = ViewStore(views_dir or (config.DATA_DIR / "views"))
     views.ensure_defaults()
     groups = GroupService(db)
+    tasks = TaskService(db)
+    datasources = DatasourceService(db)
     bus = LiveBus()
     runtime: dict[str, Any] = {"last_refresh": 0.0, "errors": [], "refresh_ms": 0}
 
@@ -193,6 +232,42 @@ def create_app(
             date_field=date_field,
             limit=limit,
         )
+
+    @app.get("/api/search")
+    def search(q: str = "", limit: int = 20, semantic: bool = False) -> dict[str, Any]:
+        query_text = q.strip()
+        index = SearchIndex(config.DATA_DIR / "search.db", store.current().vault.path)
+        used_semantic = False
+        results: list[dict[str, Any]] = []
+        if query_text and semantic:
+            ai = store.current().ai
+            endpoint = next((item for item in ai.endpoints if item.role == "embeddings"), None)
+            base = endpoint.base_url if endpoint else "http://127.0.0.1:8804"
+            model = (endpoint.model if endpoint else "") or "embeddinggemma-2-F16"
+            try:
+                results = index.semantic(query_text, base, model, limit=limit)
+                used_semantic = True
+            except Exception:
+                results = index.search(query_text, limit=limit)
+        else:
+            results = index.search(query_text, limit=limit)
+        entities = query_snapshot(db.snapshot(), q=query_text, limit=min(max(limit, 1), 20))[
+            "nodes"
+        ] if query_text else []
+        return {
+            "query": query_text,
+            "semantic": used_semantic,
+            "results": results,
+            "entities": [
+                {
+                    "id": node["id"],
+                    "kind": node["kind"],
+                    "name": node["name"],
+                    "status": node.get("status", ""),
+                }
+                for node in entities
+            ],
+        }
 
     @app.get("/api/stats")
     def stats() -> dict[str, Any]:
@@ -307,6 +382,89 @@ def create_app(
     @app.delete("/api/groups/{group_id}")
     def api_groups_delete(group_id: str) -> dict[str, Any]:
         return {"deleted": groups.delete(group_id)}
+
+    @app.get("/api/tasks")
+    def api_tasks_list(status: str = "", q: str = "") -> dict[str, Any]:
+        return {"tasks": tasks.list(status=status, q=q)}
+
+    @app.post("/api/tasks")
+    def api_tasks_create(payload: TaskPayload) -> dict[str, Any]:
+        try:
+            return tasks.create(
+                payload.title,
+                description=payload.description,
+                status=payload.status,
+                priority=payload.priority,
+                due=payload.due,
+                targets=payload.targets,
+                tags=payload.tags,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.patch("/api/tasks/{task_id}")
+    def api_tasks_patch(task_id: str, payload: TaskPatch) -> dict[str, Any]:
+        try:
+            return tasks.update(
+                task_id,
+                title=payload.title,
+                description=payload.description,
+                status=payload.status,
+                priority=payload.priority,
+                due=payload.due,
+                targets=payload.targets,
+                tags=payload.tags,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="task not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.delete("/api/tasks/{task_id}")
+    def api_tasks_delete(task_id: str) -> dict[str, Any]:
+        return {"deleted": tasks.delete(task_id)}
+
+    @app.get("/api/datasources")
+    def api_datasources_list(q: str = "") -> dict[str, Any]:
+        return {"datasources": datasources.list(q=q)}
+
+    @app.post("/api/datasources")
+    def api_datasources_create(payload: DatasourcePayload) -> dict[str, Any]:
+        try:
+            return datasources.create(
+                payload.name,
+                payload.source_type,
+                payload.target,
+                tags=payload.tags,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.patch("/api/datasources/{source_id}")
+    def api_datasources_patch(source_id: str, payload: DatasourcePatch) -> dict[str, Any]:
+        try:
+            return datasources.update(
+                source_id,
+                name=payload.name,
+                source_type=payload.source_type,
+                target=payload.target,
+                tags=payload.tags,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="datasource not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/datasources/{source_id}/check")
+    def api_datasources_check(source_id: str) -> dict[str, Any]:
+        try:
+            return datasources.check(source_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="datasource not found") from exc
+
+    @app.delete("/api/datasources/{source_id}")
+    def api_datasources_delete(source_id: str) -> dict[str, Any]:
+        return {"deleted": datasources.delete(source_id)}
 
     def wiki_store() -> WikiStore:
         return WikiStore(store.current().vault.path)

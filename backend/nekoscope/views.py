@@ -81,6 +81,24 @@ DEFAULT_VIEWS: tuple[dict[str, Any], ...] = (
             "dbListMode": True,
         },
     },
+    {
+        "id": "default-tasks",
+        "name": "Задачи",
+        "view": {
+            "mode": "db",
+            "dbFilters": {"q": "", "kind": "task", "status": "", "since": "", "until": ""},
+            "dbListMode": False,
+        },
+    },
+    {
+        "id": "default-datasources",
+        "name": "Источники",
+        "view": {
+            "mode": "db",
+            "dbFilters": {"q": "", "kind": "datasource", "status": "", "since": "", "until": ""},
+            "dbListMode": True,
+        },
+    },
 )
 
 
@@ -116,7 +134,7 @@ class ViewStore:
 
     def ensure_defaults(self) -> None:
         """Seed built-in views once; a deleted default does not come back."""
-        marker = self.directory / ".defaults-v1"
+        marker = self.directory / ".defaults-v2"
         if marker.exists():
             return
         with self._lock:

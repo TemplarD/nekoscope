@@ -32,9 +32,9 @@ _TRANSLIT = str.maketrans(
 )
 
 
-def slugify(value: str) -> str:
+def slugify(value: str, fallback: str = "group") -> str:
     text = re.sub(r"[^a-z0-9]+", "-", str(value).lower().translate(_TRANSLIT)).strip("-")
-    return text[:60] or "group"
+    return text[:60] or fallback
 
 
 def aggregate_status(members: Iterable[dict[str, Any]]) -> str:

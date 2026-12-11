@@ -64,21 +64,21 @@ def test_settings_rejects_duplicate_endpoints(tmp_path):
 def test_default_views_seeded_once(tmp_path):
     store = ViewStore(tmp_path / "views")
     store.ensure_defaults()
-    assert len(store.list()) == 5
+    assert len(store.list()) == 7
     store.delete("default-groups")
-    assert len(store.list()) == 4
+    assert len(store.list()) == 6
 
     reopened = ViewStore(tmp_path / "views")
     reopened.ensure_defaults()
-    assert len(reopened.list()) == 4
+    assert len(reopened.list()) == 6
 
 
 def test_views_roundtrip(tmp_path):
     with make_client(tmp_path, views_dir=tmp_path / "views-roundtrip") as client:
         initial = client.get("/api/views").json()["views"]
-        assert len(initial) == 5
+        assert len(initial) == 7
         names = {view["name"] for view in initial}
-        assert {"Вся ферма", "Активные сессии", "Проблемы", "LLM-стек", "Группы"} <= names
+        assert {"Вся ферма", "Активные сессии", "Проблемы", "LLM-стек", "Группы", "Задачи", "Источники"} <= names
         active = next(view for view in initial if view["id"] == "default-active-sessions")
         assert active["view"]["mode"] == "db"
         assert active["view"]["dbFilters"]["status"] == "active"
@@ -93,9 +93,9 @@ def test_views_roundtrip(tmp_path):
         assert record["view"]["camera"]["k"] == 1.2
 
         listed = client.get("/api/views").json()["views"]
-        assert len(listed) == 6
+        assert len(listed) == 8
 
         deleted = client.delete(f"/api/views/{record['id']}")
         assert deleted.status_code == 200
         assert deleted.json()["deleted"] is True
-        assert len(client.get("/api/views").json()["views"]) == 5
+        assert len(client.get("/api/views").json()["views"]) == 7
