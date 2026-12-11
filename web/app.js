@@ -3,6 +3,88 @@
   "use strict";
 
   const TAU = Math.PI * 2;
+  const DIMENSIONS = [
+    {
+      id: "all",
+      name: "Вся ферма",
+      hint: "все сущности",
+      view: {
+        mode: "map",
+        hiddenKinds: [],
+        ui: { clusters: true, clusterKinds: ["session", "model"], semanticZoom: true, sizeBy: "degree", layout: "force" },
+      },
+    },
+    {
+      id: "runtime",
+      name: "Runtime",
+      hint: "радиальные оболочки",
+      view: {
+        mode: "map",
+        hiddenKinds: ["session", "note", "task", "group", "datasource"],
+        ui: { clusters: true, clusterKinds: ["model"], semanticZoom: true, sizeBy: "rss_mb", layout: "radial" },
+      },
+    },
+    {
+      id: "sessions",
+      name: "Sessions",
+      hint: "активные сессии",
+      view: {
+        mode: "db",
+        dbFilters: { q: "", kind: "session", status: "active", since: "", until: "" },
+        dbListMode: false,
+      },
+    },
+    {
+      id: "health",
+      name: "Health",
+      hint: "проблемы",
+      view: {
+        mode: "db",
+        dbFilters: { q: "", kind: "", status: "failed", since: "", until: "" },
+        dbListMode: false,
+      },
+    },
+    {
+      id: "llm",
+      name: "LLM",
+      hint: "3D: провайдеры и модели",
+      view: {
+        mode: "3d",
+        hiddenKinds: ["session", "machine", "service", "task", "note", "group", "datasource"],
+        ui: { clusters: true, clusterKinds: ["model"], semanticZoom: true, sizeBy: "rss_mb", layout: "layered" },
+      },
+    },
+    {
+      id: "timeline",
+      name: "Timeline",
+      hint: "сессии по времени",
+      view: {
+        mode: "map",
+        hiddenKinds: ["task", "group", "datasource", "note"],
+        ui: { clusters: false, clusterKinds: [], semanticZoom: false, sizeBy: "messages", layout: "time" },
+      },
+    },
+    {
+      id: "knowledge",
+      name: "Knowledge",
+      hint: "задачи",
+      view: {
+        mode: "db",
+        dbFilters: { q: "", kind: "task", status: "", since: "", until: "" },
+        dbListMode: true,
+      },
+    },
+    {
+      id: "data",
+      name: "Data",
+      hint: "источники",
+      view: {
+        mode: "db",
+        dbFilters: { q: "", kind: "datasource", status: "", since: "", until: "" },
+        dbListMode: true,
+      },
+    },
+  ];
   const KIND_COLORS = {
     machine: "#9aa4b2",
     harness: "#ff8a4c",
@@ -49,6 +131,8 @@
   const detailTabs = document.getElementById("detail-tabs");
   const viewsBtn = document.getElementById("views-btn");
   const viewsPopover = document.getElementById("views-popover");
+  const dimsBtn = document.getElementById("dims-btn");
+  const dimsPopover = document.getElementById("dims-popover");
   const palette = document.getElementById("palette");
   const paletteInput = document.getElementById("palette-input");
   const paletteList = document.getElementById("palette-list");
@@ -77,6 +161,7 @@
   const dbCheckAll = document.getElementById("db-check-all");
   const modeMap = document.getElementById("mode-map");
   const modeDb = document.getElementById("mode-db");
+  const mode3d = document.getElementById("mode-3d");
   const taskModal = document.getElementById("task-modal");
   const taskTitle = document.getElementById("task-title");
   const taskName = document.getElementById("task-name");
@@ -122,6 +207,7 @@
       labels: "auto",
       semanticZoom: true,
       sizeBy: "degree",
+      layout: "force",
     },
     semanticMode: "auto",
     views: [],
@@ -132,6 +218,10 @@
     detailTab: "info",
     groupEditing: null,
     mode: "map",
+    deepLinkApplied: false,
+    settingsReady: false,
+    view3d: { yaw: -0.52, pitch: 0.38, zoom: 1.05, focal: 900, autoRotate: true, cx: 0, cy: 0 },
+    orbit: null,
     dbFilters: { q: "", kind: "", status: "", since: "", until: "" },
     dbListMode: false,
     taskEditing: null,
@@ -156,6 +246,30 @@
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const kindColor = (kind) => KIND_COLORS[kind] || "#8b96a8";
   const kindLabel = (kind) => KIND_LABELS[kind] || kind;
+
+  const Z_KINDS = {
+    machine: -180,
+    harness: -100,
+    provider: -30,
+    model: 90,
+    service: 20,
+    session: 120,
+    group: 40,
+    task: 150,
+    datasource: 60,
+    note: 180,
+    dimension: 200,
+  };
+
+  function zForNode(node) {
+    const base = Z_KINDS[node.kind] || 0;
+    let hash = 0;
+    const text = String(node.id || "");
+    for (let index = 0; index < text.length; index += 1) {
+      hash = (hash * 31 + text.charCodeAt(index)) % 997;
+    }
+    return base + (hash % 120) - 60;
+  }
 
   function statusClass(status) {
     const value = String(status || "").toLowerCase();
@@ -260,6 +374,7 @@
             isCluster: true,
             x: members.reduce((sum, node) => sum + node.x, 0) / members.length,
             y: members.reduce((sum, node) => sum + node.y, 0) / members.length,
+            z: members.reduce((sum, node) => sum + (node.z || 0), 0) / members.length,
             vx: 0,
             vy: 0,
           };
@@ -316,6 +431,62 @@
       edge.b.deg += 1;
     }
     computeMetrics();
+    applyLayout();
+  }
+
+  function applyLayout() {
+    const layout = state.ui.layout || "force";
+    if (layout === "force") return;
+    const nodes = [...state.nodes.values()];
+    if (!nodes.length) return;
+    const kinds = [...new Set(nodes.map((node) => node.kind))];
+    if (layout === "radial") {
+      const ringStep = 190;
+      kinds.forEach((kind, kindIndex) => {
+        const angle = (kindIndex / kinds.length) * TAU - Math.PI / 2;
+        const radius = 150 + kindIndex * ringStep;
+        const centerX = Math.cos(angle) * radius;
+        const centerY = Math.sin(angle) * radius;
+        const group = nodes.filter((node) => node.kind === kind);
+        group.forEach((node, index) => {
+          const subAngle = (index / Math.max(group.length, 1)) * TAU;
+          node.x = centerX + Math.cos(subAngle) * 55;
+          node.y = centerY + Math.sin(subAngle) * 55;
+          node.vx = 0;
+          node.vy = 0;
+          node.placed = true;
+        });
+      });
+    } else if (layout === "layered") {
+      const stepY = 170;
+      kinds.forEach((kind, kindIndex) => {
+        const y = (kindIndex - (kinds.length - 1) / 2) * stepY;
+        const group = nodes.filter((node) => node.kind === kind);
+        group.forEach((node, index) => {
+          node.x = (index - (group.length - 1) / 2) * 130;
+          node.y = y;
+          node.vx = 0;
+          node.vy = 0;
+          node.placed = true;
+        });
+      });
+    } else if (layout === "time") {
+      const stamps = nodes
+        .map((node) => (dbNodeDate(node) ? dbNodeDate(node).getTime() : null))
+        .filter((value) => value !== null);
+      const minTime = stamps.length ? Math.min(...stamps) : 0;
+      const maxTime = stamps.length ? Math.max(...stamps) : 1;
+      const span = Math.max(1, maxTime - minTime);
+      nodes.forEach((node) => {
+        const date = dbNodeDate(node);
+        const kindIndex = kinds.indexOf(node.kind);
+        node.x = date ? ((date.getTime() - minTime) / span) * 1800 - 900 : 0;
+        node.y = (kindIndex - (kinds.length - 1) / 2) * 150;
+        node.vx = 0;
+        node.vy = 0;
+        node.placed = true;
+      });
+    }
   }
 
   function computeMetrics() {
@@ -406,6 +577,7 @@
       const response = await fetch("/api/graph", { cache: "no-store" });
       if (!response.ok) throw new Error(response.status);
       applySnapshot(await response.json());
+      if (state.settingsReady) applyDeepLink();
     } catch (err) {
       setStatus(false, "нет связи с API");
     }
@@ -434,6 +606,7 @@
         summary: raw.summary || "",
         props: raw.props || {},
       });
+      if (node.z === undefined) node.z = zForNode(node);
     }
 
     state.rawEdges = (snapshot.edges || []).filter(
@@ -492,6 +665,7 @@
 
   // ---------- physics ----------
   function stepPhysics() {
+    if (state.ui.layout && state.ui.layout !== "force") return;
     const nodes = [...state.nodes.values()];
     const maxDist2 = 160000;
 
@@ -580,6 +754,11 @@
   }
 
   function draw() {
+    if (state.mode === "3d") {
+      if (state.view3d.autoRotate && !state.orbit) state.view3d.yaw += 0.0018;
+      draw3d();
+      return;
+    }
     const { w, h, dpr } = state.size;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -764,6 +943,151 @@
     }
   }
 
+  function project3d(node) {
+    const { yaw, pitch, zoom, focal } = state.view3d;
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+    const x = node.x - (state.view3d.cx || 0);
+    const y = node.y - (state.view3d.cy || 0);
+    const z = node.z || 0;
+    const x1 = x * cy + z * sy;
+    const z1 = -x * sy + z * cy;
+    const y1 = y * cp - z1 * sp;
+    const z2 = y * sp + z1 * cp;
+    const depth = clamp(focal / (focal + z2 * 0.55), 0.35, 2.2);
+    return {
+      x: state.size.w / 2 + x1 * zoom * depth,
+      y: state.size.h / 2 + y1 * zoom * depth,
+      scale: depth,
+      z: z2,
+    };
+  }
+
+  function fit3d() {
+    const nodes = [...state.nodes.values()].filter((node) => !state.hiddenKinds.has(node.kind));
+    if (!nodes.length) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const node of nodes) {
+      minX = Math.min(minX, node.x);
+      minY = Math.min(minY, node.y);
+      maxX = Math.max(maxX, node.x);
+      maxY = Math.max(maxY, node.y);
+    }
+    state.view3d.cx = (minX + maxX) / 2;
+    state.view3d.cy = (minY + maxY) / 2;
+    const radius = Math.max(maxX - minX, maxY - minY, 240) / 2;
+    state.view3d.zoom = clamp(Math.min(state.size.w, state.size.h) * 0.42 / radius, 0.45, 2.4);
+  }
+
+  function draw3d() {
+    const { w, h, dpr } = state.size;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const selected = state.selected ? state.nodes.get(state.selected) : null;
+    const hover = state.hover ? state.nodes.get(state.hover) : null;
+
+    const projected = [...state.nodes.values()]
+      .filter((node) => !state.hiddenKinds.has(node.kind))
+      .map((node) => ({ node, p: project3d(node) }))
+      .sort((a, b) => b.p.z - a.p.z);
+
+    for (const edge of state.edges) {
+      const a = state.nodes.get(edge.source);
+      const b = state.nodes.get(edge.target);
+      if (!a || !b) continue;
+      if (state.hiddenKinds.has(a.kind) || state.hiddenKinds.has(b.kind)) continue;
+      const pa = project3d(a);
+      const pb = project3d(b);
+      if ((pa.x < -80 && pb.x < -80) || (pa.x > w + 80 && pb.x > w + 80)) continue;
+      if ((pa.y < -80 && pb.y < -80) || (pa.y > h + 80 && pb.y > h + 80)) continue;
+      const highlighted = selected && (edge.source === selected.id || edge.target === selected.id);
+      const alpha = clamp(0.05 + (pa.scale + pb.scale) * 0.1, 0.04, 0.28);
+      ctx.beginPath();
+      ctx.moveTo(pa.x, pa.y);
+      ctx.lineTo(pb.x, pb.y);
+      ctx.lineWidth = highlighted ? 2.4 : Math.min(2, 0.7 + Math.log2(edge.count || 1));
+      ctx.strokeStyle = highlighted
+        ? kindColor(selected.kind)
+        : `rgba(150,175,205,${alpha})`;
+      ctx.stroke();
+    }
+
+    for (const { node, p } of projected) {
+      const color = kindColor(node.kind);
+      const r = clamp(nodeRadius(node) * state.view3d.zoom * p.scale * 0.9, 3, 42);
+      if (p.x < -80 || p.x > w + 80 || p.y < -80 || p.y > h + 80) continue;
+      const isSelected = node === selected;
+      const isHover = node === hover;
+      const isMulti = state.multiSelected.has(node.id);
+      const alpha = clamp(0.55 + p.scale * 0.45, 0.35, 1);
+      ctx.globalAlpha = alpha;
+
+      if (node.isCluster) {
+        drawCluster(node, p, r, isSelected, isHover);
+        ctx.globalAlpha = 1;
+        continue;
+      }
+
+      if (isSelected || isHover || isMulti) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 4, 0, TAU);
+        ctx.fillStyle = color + "22";
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, TAU);
+      const sphere = ctx.createRadialGradient(
+        p.x - r * 0.35,
+        p.y - r * 0.4,
+        Math.max(1, r * 0.12),
+        p.x,
+        p.y,
+        Math.max(2, r)
+      );
+      sphere.addColorStop(0, color + "d8");
+      sphere.addColorStop(0.62, "rgba(10,14,22,0.98)");
+      sphere.addColorStop(1, "rgba(10,14,22,0.9)");
+      ctx.fillStyle = sphere;
+      ctx.fill();
+      ctx.lineWidth = isSelected || isMulti ? 3 : 2;
+      ctx.strokeStyle = color;
+      if (isSelected || isHover || isMulti) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 18;
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      if (isSelected || isMulti) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 9, 0, TAU);
+        ctx.setLineDash([3, 4]);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = color + "88";
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      const dot = STATUS_COLORS[statusClass(node.status)];
+      ctx.beginPath();
+      ctx.arc(p.x + r * 0.72, p.y + r * 0.72, Math.max(2.4, r * 0.18), 0, TAU);
+      ctx.fillStyle = dot;
+      ctx.fill();
+
+      const showLabel =
+        isSelected || isHover || isMulti || projected.length < 90 || state.view3d.zoom > 1.25;
+      if (showLabel) {
+        ctx.font = `${isSelected || isMulti ? "600 " : ""}11px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.fillStyle = isSelected || isMulti ? "#f2f6fc" : `rgba(224,232,244,${alpha})`;
+        ctx.fillText(truncate(node.name, isSelected || isMulti ? 30 : 24), p.x, p.y + r + 14);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
   function renderLoop() {
     if (state.alpha > 0.02 || state.draggingNode || state.panning) stepPhysics();
     draw();
@@ -772,6 +1096,23 @@
 
   // ---------- hit testing ----------
   function hitTest(px, py) {
+    if (state.mode === "3d") {
+      let best = null;
+      let bestDist = Infinity;
+      let bestDepth = Infinity;
+      for (const node of state.nodes.values()) {
+        if (state.hiddenKinds.has(node.kind)) continue;
+        const p = project3d(node);
+        const r = clamp(nodeRadius(node) * state.view3d.zoom * p.scale * 0.9, 3, 42) + 8;
+        const dist = Math.hypot(p.x - px, p.y - py);
+        if (dist <= r && (p.z < bestDepth || Math.abs(p.z - bestDepth) < 0.001)) {
+          best = node;
+          bestDist = dist;
+          bestDepth = p.z;
+        }
+      }
+      return best;
+    }
     const world = screenToWorld(px, py);
     let best = null;
     let bestDist = Infinity;
@@ -799,6 +1140,13 @@
     if (node) {
       state.draggingNode = node.id;
       node.dragging = true;
+    } else if (state.mode === "3d") {
+      state.orbit = {
+        x: ev.clientX,
+        y: ev.clientY,
+        yaw: state.view3d.yaw,
+        pitch: state.view3d.pitch,
+      };
     } else {
       state.panning = true;
       state.panStart = {
@@ -814,6 +1162,18 @@
 
   canvas.addEventListener("pointermove", (ev) => {
     const { x, y } = localPoint(ev);
+
+    if (state.orbit) {
+      state.view3d.yaw = state.orbit.yaw + (ev.clientX - state.orbit.x) * 0.006;
+      state.view3d.pitch = clamp(
+        state.orbit.pitch - (ev.clientY - state.orbit.y) * 0.006,
+        -1.25,
+        1.25
+      );
+      state.moved += Math.abs(ev.movementX) + Math.abs(ev.movementY);
+      hideTooltip();
+      return;
+    }
 
     if (state.draggingNode) {
       const node = state.nodes.get(state.draggingNode);
@@ -875,7 +1235,10 @@
       }
     } else if (state.panning && moved < 5) {
       selectNode(null);
+    } else if (state.orbit && moved < 5) {
+      selectNode(null);
     }
+    state.orbit = null;
     state.panning = false;
     state.panStart = null;
     canvas.classList.remove("dragging");
@@ -903,10 +1266,14 @@
     "wheel",
     (ev) => {
       ev.preventDefault();
-      const { x, y } = localPoint(ev);
-      const before = screenToWorld(x, y);
       const delta = ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 100 : 1);
       const factor = Math.exp(-clamp(delta, -600, 600) * 0.0013);
+      if (state.mode === "3d") {
+        state.view3d.zoom = clamp(state.view3d.zoom * factor, 0.45, 2.8);
+        return;
+      }
+      const { x, y } = localPoint(ev);
+      const before = screenToWorld(x, y);
       state.view.k = clamp(state.view.k * factor, 0.12, 4);
       const after = screenToWorld(x, y);
       state.view.x += before.x - after.x;
@@ -958,6 +1325,7 @@
       closeDetails();
       return;
     }
+    setHash("node=" + encodeURIComponent(id));
     details.classList.remove("hidden");
     details.dataset.open = "1";
     state.detailTab = "info";
@@ -2069,6 +2437,7 @@
     state.selected = null;
     state.multiSelected.clear();
     state.detailTab = "info";
+    if (location.hash.startsWith("#node=")) setHash("");
   }
 
   document.getElementById("det-close").addEventListener("click", closeDetails);
@@ -2284,17 +2653,26 @@
   }
 
   function setMode(mode) {
-    state.mode = mode === "db" ? "db" : "map";
+    state.mode = mode === "db" ? "db" : mode === "3d" ? "3d" : "map";
     const db = state.mode === "db";
+    const three = state.mode === "3d";
     if (dbView) dbView.classList.toggle("hidden", !db);
     document.body.classList.toggle("db-mode", db);
-    if (modeMap) modeMap.classList.toggle("active", !db);
+    document.body.classList.toggle("mode-3d", three);
+    if (modeMap) modeMap.classList.toggle("active", state.mode === "map");
     if (modeDb) modeDb.classList.toggle("active", db);
+    if (mode3d) mode3d.classList.toggle("active", three);
+    if (three) {
+      state.view3d.autoRotate = true;
+      fit3d();
+      flashHint("3D: тяни фон — орбита · колесо — зум · R — авто-вращение");
+    }
     if (db) renderDbTable();
   }
 
   if (modeMap) modeMap.addEventListener("click", () => setMode("map"));
   if (modeDb) modeDb.addEventListener("click", () => setMode("db"));
+  if (mode3d) mode3d.addEventListener("click", () => setMode("3d"));
   if (dbSearch) {
     dbSearch.addEventListener("input", () => {
       state.dbFilters.q = dbSearch.value;
@@ -2449,6 +2827,12 @@
 
   // ---------- camera ----------
   function fitView() {
+    if (state.mode === "3d") {
+      state.view3d = { ...state.view3d, yaw: -0.52, pitch: 0.38 };
+      fit3d();
+      flashHint("3D: ракурс сброшен");
+      return;
+    }
     const nodes = [...state.nodes.values()].filter((node) => !state.hiddenKinds.has(node.kind));
     if (!nodes.length) return;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -2615,6 +2999,9 @@
       fitView();
     } else if (ev.key === "g" || ev.key === "G") {
       toggleClusters();
+    } else if ((ev.key === "r" || ev.key === "R") && state.mode === "3d") {
+      state.view3d.autoRotate = !state.view3d.autoRotate;
+      flashHint(state.view3d.autoRotate ? "3D: авто-вращение вкл" : "3D: авто-вращение выкл");
     }
   });
 
@@ -2650,6 +3037,81 @@
     if (viewsPopover) viewsPopover.classList.add("hidden");
   }
 
+  function renderDimsPopover(activeId = "") {
+    if (!dimsPopover) return;
+    dimsPopover.innerHTML = DIMENSIONS.map(
+      (dimension) => `<div class="views-item${dimension.id === activeId ? " active" : ""}" data-dimension="${dimension.id}">
+        <span class="views-name">${escapeHtml(dimension.name)}<small>${escapeHtml(dimension.hint)}</small></span>
+      </div>`
+    ).join("") + `<div class="views-divider"></div>
+      <div class="views-item" data-dim-action="save"><span class="views-name">＋ Сохранить как вид<small>свой пресет с камерой и фильтрами</small></span></div>`;
+  }
+
+  function applyDimension(id) {
+    const dimension = DIMENSIONS.find((item) => item.id === id);
+    if (!dimension) return;
+    applyView(dimension.view);
+    setHash("dim=" + encodeURIComponent(id));
+    renderDimsPopover(id);
+    if (dimsPopover) dimsPopover.classList.add("hidden");
+  }
+
+  function setHash(value) {
+    try {
+      history.replaceState(null, "", value ? "#" + value : location.pathname + location.search);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
+  function applyDeepLink() {
+    if (state.deepLinkApplied) return;
+    state.deepLinkApplied = true;
+    const raw = location.hash.replace(/^#/, "");
+    if (!raw) return;
+    const [key, value] = raw.split("=");
+    const id = decodeURIComponent(value || "");
+    if (key === "dim" && id) {
+      applyDimension(id);
+    } else if (key === "node" && id) {
+      if (state.rawNodes.has(id) && !state.nodes.has(id)) {
+        const node = state.rawNodes.get(id);
+        state.hiddenKinds.delete(node.kind);
+        state.expandedKinds.add(node.kind);
+        state.ui.semanticZoom = false;
+        state.semanticMode = "auto";
+        rebuildDisplay();
+        renderLegend();
+      }
+      if (state.nodes.has(id)) {
+        selectNode(id);
+        if (state.mode !== "3d") focusNode(id);
+      }
+    }
+  }
+
+  if (dimsBtn && dimsPopover) {
+    renderDimsPopover();
+    dimsBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeViewsPopover();
+      dimsPopover.classList.toggle("hidden");
+    });
+    dimsPopover.addEventListener("click", (ev) => {
+      const action = ev.target.closest("[data-dim-action]");
+      if (action && action.dataset.dimAction === "save") {
+        dimsPopover.classList.add("hidden");
+        saveViewPrompt();
+        return;
+      }
+      const item = ev.target.closest("[data-dimension]");
+      if (item) applyDimension(item.dataset.dimension);
+    });
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest(".dims-menu")) dimsPopover.classList.add("hidden");
+    });
+  }
+
   async function deleteViewById(id) {
     try {
       const response = await fetch("/api/views/" + encodeURIComponent(id), { method: "DELETE" });
@@ -2668,6 +3130,7 @@
       ui: { ...state.ui },
       expandedKinds: [...state.expandedKinds],
       mode: state.mode,
+      view3d: { ...state.view3d },
       dbFilters: { ...state.dbFilters },
       dbListMode: state.dbListMode,
     };
@@ -2724,6 +3187,7 @@
     else if (typeof ui.semantic_zoom === "boolean") state.ui.semanticZoom = ui.semantic_zoom;
     if (ui.sizeBy) state.ui.sizeBy = ui.sizeBy;
     else if (ui.size_by) state.ui.sizeBy = ui.size_by;
+    if (ui.layout) state.ui.layout = ui.layout;
 
     state.expandedKinds = new Set(view.expandedKinds || []);
     state.hiddenKinds = new Set(view.hiddenKinds || []);
@@ -2740,6 +3204,9 @@
     };
     state.dbListMode = Boolean(view.dbListMode);
     syncDbFilterInputs();
+    if (view.view3d && typeof view.view3d === "object") {
+      state.view3d = { ...state.view3d, ...view.view3d };
+    }
 
     const hasCamera = view.camera && Number.isFinite(Number(view.camera.k));
     if (hasCamera) {
@@ -2801,7 +3268,7 @@
   let paletteIndex = 0;
 
   function paletteCommands() {
-    return [
+    const commands = [
       { label: "Вписать граф", hint: "F", action: fitView },
       { label: "Кластеры вкл/выкл", hint: "G", action: toggleClusters },
       { label: "Настройки", hint: "⚙", action: () => document.getElementById("btn-settings")?.click() },
@@ -2811,6 +3278,14 @@
       { label: "Поиск по знаниям", hint: "Ctrl+Shift+F", action: () => openKnowledgeSearch() },
       { label: "База: активные сессии", hint: "вид", action: () => applyViewById("default-active-sessions") },
     ];
+    for (const dimension of DIMENSIONS) {
+      commands.push({
+        label: `Измерение: ${dimension.name}`,
+        hint: dimension.hint,
+        action: () => applyDimension(dimension.id),
+      });
+    }
+    return commands;
   }
 
   function buildPaletteItems(query) {
@@ -2977,6 +3452,16 @@
     },
     getMultiSelected: () => [...state.multiSelected],
     setMode,
+    getView3d: () => ({ ...state.view3d }),
+    getLayout: () => state.ui.layout || "force",
+    getHiddenKinds: () => [...state.hiddenKinds],
+    getPositions: () => [...state.nodes.values()].map((node) => ({
+      id: node.id,
+      kind: node.kind,
+      x: Math.round(node.x),
+      y: Math.round(node.y),
+      z: Math.round(node.z || 0),
+    })),
     openKnowledgeSearch,
   };
 
@@ -2998,6 +3483,10 @@
     .then((data) => {
       if (data && data.values && data.values.ui) applyUiSettings(data.values.ui);
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      state.settingsReady = true;
+      if (state.rawNodes.size) applyDeepLink();
+    });
   connect();
 })();
